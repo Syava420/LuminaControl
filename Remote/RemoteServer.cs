@@ -2,11 +2,9 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -29,10 +27,15 @@ public sealed class RemoteServer : IDisposable
 {
     private const string WebSocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
+    private static readonly Dictionary<string, (string Suffix, string ContentType)> StaticAssets =
+        new(StringComparer.Ordinal)
+        {
+            ["/style.css"] = ("web.style.css", "text/css; charset=utf-8"),
+            ["/app.js"] = ("web.app.js", "application/javascript; charset=utf-8"),
+            ["/touchpad.js"] = ("web.touchpad.js", "application/javascript; charset=utf-8"),
+            ["/keyboard.js"] = ("web.keyboard.js", "application/javascript; charset=utf-8"),
+            ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8")
+        };
 
     private readonly AudioController _audio;
     private readonly PowerController _power;
@@ -45,7 +48,6 @@ public sealed class RemoteServer : IDisposable
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
-    private Task? _acceptLoop;
     private string _token = string.Empty;
     private bool _disposed;
 
@@ -111,7 +113,7 @@ public sealed class RemoteServer : IDisposable
                     ActualPort = candidate;
                     IsRunning = true;
                     _cts = new CancellationTokenSource();
-                    _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
+                    _ = Task.Run(() => AcceptLoopAsync(_cts.Token));
                     Logger.Log($"RemoteServer: listening on 0.0.0.0:{ActualPort}");
                     StatusChanged?.Invoke();
                     return true;
@@ -199,15 +201,15 @@ public sealed class RemoteServer : IDisposable
         try
         {
             stream = tcp.GetStream();
-            var req = await ReadHttpRequestAsync(stream, ct).ConfigureAwait(false);
+            var req = await HttpHelper.ReadHttpRequestAsync(stream, ct).ConfigureAwait(false);
             if (req == null)
                 return;
 
             if (req.IsWebSocketUpgrade && string.Equals(req.Path, "/ws", StringComparison.Ordinal))
             {
-                if (!IsTokenValid(req.Token))
+                if (!HttpHelper.IsTokenValid(_token, req.Token))
                 {
-                    await WriteResponseAsync(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+                    await HttpHelper.WriteResponseAsync(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
                     return;
                 }
 
@@ -238,34 +240,27 @@ public sealed class RemoteServer : IDisposable
     {
         if (string.Equals(req.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
         {
-            await WriteResponseAsync(stream, 204, "No Content", "text/plain", [], null, ct).ConfigureAwait(false);
+            await HttpHelper.WriteResponseAsync(stream, 204, "No Content", "text/plain", [], null, ct).ConfigureAwait(false);
             return;
         }
 
-        // Public UI assets (contain no state or secrets)
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase))
         {
-            if (string.Equals(req.Path, "/style.css", StringComparison.Ordinal))
+            if (StaticAssets.TryGetValue(req.Path, out var asset))
             {
-                byte[] css = ReadEmbeddedResource("web.style.css");
-                await WriteResponseAsync(stream, 200, "OK", "text/css; charset=utf-8", css, null, ct).ConfigureAwait(false);
+                byte[] bytes = HttpHelper.ReadEmbeddedResource(asset.Suffix);
+                await HttpHelper.WriteResponseAsync(stream, 200, "OK", asset.ContentType, bytes, null, ct).ConfigureAwait(false);
                 return;
             }
-            if (string.Equals(req.Path, "/app.js", StringComparison.Ordinal))
-            {
-                byte[] js = ReadEmbeddedResource("web.app.js");
-                await WriteResponseAsync(stream, 200, "OK", "application/javascript; charset=utf-8", js, null, ct).ConfigureAwait(false);
-                return;
-            }
+
             if (string.Equals(req.Path, "/favicon.ico", StringComparison.Ordinal))
             {
-                await WriteResponseAsync(stream, 204, "No Content", "image/x-icon", [], null, ct).ConfigureAwait(false);
+                await HttpHelper.WriteResponseAsync(stream, 204, "No Content", "image/x-icon", [], null, ct).ConfigureAwait(false);
                 return;
             }
         }
 
-        // Protected routes require valid token
-        if (!IsTokenValid(req.Token))
+        if (!HttpHelper.IsTokenValid(_token, req.Token))
         {
             if (string.Equals(req.Path, "/", StringComparison.Ordinal) ||
                 string.Equals(req.Path, "/index.html", StringComparison.Ordinal))
@@ -274,17 +269,17 @@ public sealed class RemoteServer : IDisposable
                                  accept.Contains("application/json", StringComparison.OrdinalIgnoreCase);
                 if (wantsJson)
                 {
-                    await WriteResponseAsync(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+                    await HttpHelper.WriteResponseAsync(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
                 }
                 else
                 {
-                    byte[] authHtml = Encoding.UTF8.GetBytes(BuildAuthGateHtml());
-                    await WriteResponseAsync(stream, 401, "Unauthorized", "text/html; charset=utf-8", authHtml, null, ct).ConfigureAwait(false);
+                    byte[] authHtml = Encoding.UTF8.GetBytes(HttpHelper.BuildAuthGateHtml());
+                    await HttpHelper.WriteResponseAsync(stream, 401, "Unauthorized", "text/html; charset=utf-8", authHtml, null, ct).ConfigureAwait(false);
                 }
             }
             else
             {
-                await WriteResponseAsync(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+                await HttpHelper.WriteResponseAsync(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
             }
             return;
         }
@@ -292,107 +287,132 @@ public sealed class RemoteServer : IDisposable
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
             (string.Equals(req.Path, "/", StringComparison.Ordinal) || string.Equals(req.Path, "/index.html", StringComparison.Ordinal)))
         {
-            byte[] html = ReadEmbeddedResource("web.index.html");
+            byte[] html = HttpHelper.ReadEmbeddedResource("web.index.html");
             string setCookie = $"lumina_token={_token}; Path=/; SameSite=Lax";
-            await WriteResponseAsync(stream, 200, "OK", "text/html; charset=utf-8", html, setCookie, ct).ConfigureAwait(false);
+            await HttpHelper.WriteResponseAsync(stream, 200, "OK", "text/html; charset=utf-8", html, setCookie, ct).ConfigureAwait(false);
             return;
         }
 
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
             string.Equals(req.Path, "/api/state", StringComparison.Ordinal))
         {
-            await WriteJsonAsync(stream, 200, "OK", BuildState(), ct).ConfigureAwait(false);
+            await HttpHelper.WriteJsonAsync(stream, 200, "OK", BuildState(), ct).ConfigureAwait(false);
             return;
         }
 
         if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase))
         {
-            using var doc = ParseJsonBody(req.Body);
+            using var doc = HttpHelper.ParseJsonBody(req.Body);
             if (doc == null)
             {
-                await WriteResponseAsync(stream, 400, "Bad Request", "application/json; charset=utf-8", "{\"error\":\"invalid_json\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+                await HttpHelper.WriteResponseAsync(stream, 400, "Bad Request", "application/json; charset=utf-8", "{\"error\":\"invalid_json\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
                 return;
             }
 
-            var root = doc.RootElement;
-            switch (req.Path)
-            {
-                case "/api/brightness":
-                {
-                    string id = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
-                    int val = root.TryGetProperty("value", out var vEl) ? vEl.GetInt32() : 50;
-                    _setBrightness(id, Math.Clamp(val, 0, 100));
-                    await WriteJsonAsync(stream, 200, "OK", new { ok = true }, ct).ConfigureAwait(false);
-                    return;
-                }
-                case "/api/audio/volume":
-                {
-                    int val = root.TryGetProperty("value", out var vEl) ? vEl.GetInt32() : 50;
-                    var audio = _audio.SetVolume(val);
-                    BroadcastEvent("audio", audio);
-                    await WriteJsonAsync(stream, 200, "OK", audio, ct).ConfigureAwait(false);
-                    return;
-                }
-                case "/api/audio/mute":
-                {
-                    AudioState audio = root.TryGetProperty("muted", out var mEl) && (mEl.ValueKind == JsonValueKind.True || mEl.ValueKind == JsonValueKind.False)
-                        ? _audio.SetMute(mEl.GetBoolean())
-                        : _audio.ToggleMute();
-                    BroadcastEvent("audio", audio);
-                    await WriteJsonAsync(stream, 200, "OK", audio, ct).ConfigureAwait(false);
-                    return;
-                }
-                case "/api/input/key":
-                {
-                    string key = root.TryGetProperty("key", out var kEl) ? kEl.GetString() ?? "" : "";
-                    bool ok = SystemInputController.SendKey(key);
-                    await WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
-                    return;
-                }
-                case "/api/input/text":
-                {
-                    string text = root.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? "" : "";
-                    string mode = root.TryGetProperty("mode", out var mEl) ? mEl.GetString() ?? "type" : "type";
-                    bool pressEnter = root.TryGetProperty("pressEnter", out var eEl) && eEl.ValueKind == JsonValueKind.True;
-                    bool ok = HandleTextCommand(text, mode, pressEnter);
-                    await WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
-                    return;
-                }
-                case "/api/power":
-                {
-                    string action = root.TryGetProperty("action", out var aEl) ? aEl.GetString() ?? "" : "";
-                    bool ok = HandlePowerCommand(action);
-                    await WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
-                    return;
-                }
-                case "/api/timer":
-                {
-                    bool cancel = root.TryGetProperty("cancel", out var cEl) && cEl.ValueKind == JsonValueKind.True;
-                    if (cancel)
-                    {
-                        var t = _power.CancelTimer();
-                        await WriteJsonAsync(stream, 200, "OK", t, ct).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        int mins = root.TryGetProperty("minutes", out var mEl) ? mEl.GetInt32() : 30;
-                        string action = root.TryGetProperty("action", out var aEl) ? aEl.GetString() ?? "sleep" : "sleep";
-                        var t = _power.StartTimer(mins, action);
-                        await WriteJsonAsync(stream, 200, "OK", t, ct).ConfigureAwait(false);
-                    }
-                    return;
-                }
-            }
+            if (await TryHandlePostRouteAsync(stream, req.Path, doc.RootElement, ct).ConfigureAwait(false))
+                return;
         }
 
-        await WriteResponseAsync(stream, 404, "Not Found", "application/json; charset=utf-8", "{\"error\":\"not_found\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+        await HttpHelper.WriteResponseAsync(stream, 404, "Not Found", "application/json; charset=utf-8", "{\"error\":\"not_found\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryHandlePostRouteAsync(NetworkStream stream, string path, JsonElement root, CancellationToken ct)
+    {
+        switch (path)
+        {
+            case "/api/brightness":
+            {
+                string id = GetString(root, "id");
+                int val = GetInt(root, "value", 50);
+                _setBrightness(id, Math.Clamp(val, 0, 100));
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/audio/volume":
+            {
+                int val = GetInt(root, "value", 50);
+                var audio = _audio.SetVolume(val);
+                BroadcastEvent("audio", audio);
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", audio, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/audio/mute":
+            {
+                AudioState audio = root.TryGetProperty("muted", out var mEl) && (mEl.ValueKind == JsonValueKind.True || mEl.ValueKind == JsonValueKind.False)
+                    ? _audio.SetMute(mEl.GetBoolean())
+                    : _audio.ToggleMute();
+                BroadcastEvent("audio", audio);
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", audio, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/input/key":
+            {
+                bool ok = SystemInputController.SendKey(GetString(root, "key"));
+                await HttpHelper.WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/input/text":
+            {
+                string text = GetString(root, "text");
+                string mode = GetString(root, "mode", "type");
+                bool pressEnter = GetBool(root, "pressEnter");
+                bool ok = HandleTextCommand(text, mode, pressEnter);
+                await HttpHelper.WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/input/diff":
+            {
+                int erase = GetInt(root, "erase", 0);
+                string text = GetString(root, "text");
+                bool pressEnter = GetBool(root, "pressEnter");
+                SystemInputController.ApplyLiveDiff(erase, text, pressEnter);
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/input/mouse":
+            {
+                string kind = GetString(root, "kind");
+                string btn = GetString(root, "button", "left");
+                bool ok = kind switch
+                {
+                    "click" => RunTrue(() => SystemInputController.ClickMouse(btn)),
+                    "down" => SystemInputController.MouseDown(btn),
+                    "up" => SystemInputController.MouseUp(btn),
+                    _ => false
+                };
+                await HttpHelper.WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/power":
+            {
+                bool ok = HandlePowerCommand(GetString(root, "action"));
+                await HttpHelper.WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/timer":
+            {
+                if (GetBool(root, "cancel"))
+                {
+                    await HttpHelper.WriteJsonAsync(stream, 200, "OK", _power.CancelTimer(), ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    int mins = GetInt(root, "minutes", 30);
+                    string action = GetString(root, "action", "sleep");
+                    await HttpHelper.WriteJsonAsync(stream, 200, "OK", _power.StartTimer(mins, action), ct).ConfigureAwait(false);
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
     }
 
     private async Task HandleWebSocketAsync(TcpClient tcp, NetworkStream stream, ParsedHttpRequest req, CancellationToken ct)
     {
         if (!req.Headers.TryGetValue("sec-websocket-key", out string? wsKey) || string.IsNullOrWhiteSpace(wsKey))
         {
-            await WriteResponseAsync(stream, 400, "Bad Request", "text/plain", "Missing Sec-WebSocket-Key"u8.ToArray(), null, ct).ConfigureAwait(false);
+            await HttpHelper.WriteResponseAsync(stream, 400, "Bad Request", "text/plain", "Missing Sec-WebSocket-Key"u8.ToArray(), null, ct).ConfigureAwait(false);
             tcp.Dispose();
             return;
         }
@@ -404,11 +424,10 @@ public sealed class RemoteServer : IDisposable
             "Connection: Upgrade\r\n" +
             $"Sec-WebSocket-Accept: {acceptKey}\r\n\r\n";
 
-        byte[] handshakeBytes = Encoding.ASCII.GetBytes(handshake);
-        await stream.WriteAsync(handshakeBytes, ct).ConfigureAwait(false);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(handshake), ct).ConfigureAwait(false);
         await stream.FlushAsync(ct).ConfigureAwait(false);
 
-        using var ws = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(20));
+        using var ws = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(15));
         var clientId = Guid.NewGuid();
         var client = new WsClient(ws, tcp);
         _clients[clientId] = client;
@@ -469,52 +488,54 @@ public sealed class RemoteServer : IDisposable
         {
             using var doc = JsonDocument.Parse(msgJson);
             var root = doc.RootElement;
-            string type = root.TryGetProperty("type", out var typeEl) ? typeEl.GetString() ?? "" : "";
+            string type = GetString(root, "type");
 
             switch (type)
             {
                 case "ping":
-                    _ = sender.SendJsonAsync(new { type = "pong" }, CancellationToken.None);
-                    break;
-
-                case "mouse_move":
                 {
-                    int dx = root.TryGetProperty("dx", out var dxEl) ? dxEl.GetInt32() : 0;
-                    int dy = root.TryGetProperty("dy", out var dyEl) ? dyEl.GetInt32() : 0;
-                    SystemInputController.MoveMouse(dx, dy);
+                    long ts = root.TryGetProperty("ts", out var tsEl) && tsEl.ValueKind == JsonValueKind.Number
+                        ? tsEl.GetInt64()
+                        : 0;
+                    _ = sender.SendJsonAsync(new { type = "pong", ts }, CancellationToken.None);
                     break;
                 }
+                case "mouse_move":
+                    SystemInputController.MoveMouse(GetInt(root, "dx"), GetInt(root, "dy"));
+                    break;
 
                 case "mouse_click":
-                {
-                    string btn = root.TryGetProperty("button", out var bEl) ? bEl.GetString() ?? "left" : "left";
-                    SystemInputController.ClickMouse(btn);
+                    SystemInputController.ClickMouse(GetString(root, "button", "left"));
                     break;
-                }
 
-                case "mouse_scroll":
+                case "mouse_down":
                 {
-                    int delta = root.TryGetProperty("delta", out var dEl) ? dEl.GetInt32() : 0;
-                    SystemInputController.ScrollMouse(delta);
+                    string btn = GetString(root, "button", "left");
+                    if (SystemInputController.MouseDown(btn))
+                        sender.TrackButtonDown(btn);
                     break;
                 }
+                case "mouse_up":
+                {
+                    string btn = GetString(root, "button", "left");
+                    sender.TrackButtonUp(btn);
+                    SystemInputController.MouseUp(btn);
+                    break;
+                }
+                case "mouse_scroll":
+                    SystemInputController.ScrollMouse(GetInt(root, "delta"));
+                    break;
 
                 case "brightness":
-                {
-                    string id = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
-                    int val = root.TryGetProperty("value", out var vEl) ? vEl.GetInt32() : 50;
-                    _setBrightness(id, Math.Clamp(val, 0, 100));
+                    _setBrightness(GetString(root, "id"), Math.Clamp(GetInt(root, "value", 50), 0, 100));
                     break;
-                }
 
                 case "volume":
                 {
-                    int val = root.TryGetProperty("value", out var vEl) ? vEl.GetInt32() : 50;
-                    var audio = _audio.SetVolume(val);
+                    var audio = _audio.SetVolume(GetInt(root, "value", 50));
                     BroadcastEvent("audio", audio);
                     break;
                 }
-
                 case "mute":
                 {
                     AudioState audio = root.TryGetProperty("muted", out var mEl) && (mEl.ValueKind == JsonValueKind.True || mEl.ValueKind == JsonValueKind.False)
@@ -523,43 +544,28 @@ public sealed class RemoteServer : IDisposable
                     BroadcastEvent("audio", audio);
                     break;
                 }
-
                 case "key":
-                {
-                    string key = root.TryGetProperty("key", out var kEl) ? kEl.GetString() ?? "" : "";
-                    SystemInputController.SendKey(key);
+                    SystemInputController.SendKey(GetString(root, "key"));
                     break;
-                }
 
                 case "text":
-                {
-                    string text = root.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? "" : "";
-                    string mode = root.TryGetProperty("mode", out var mEl) ? mEl.GetString() ?? "type" : "type";
-                    bool pressEnter = root.TryGetProperty("pressEnter", out var eEl) && eEl.ValueKind == JsonValueKind.True;
-                    HandleTextCommand(text, mode, pressEnter);
+                    HandleTextCommand(GetString(root, "text"), GetString(root, "mode", "type"), GetBool(root, "pressEnter"));
                     break;
-                }
+
+                case "diff":
+                    SystemInputController.ApplyLiveDiff(GetInt(root, "erase"), GetString(root, "text"), GetBool(root, "pressEnter"));
+                    break;
 
                 case "power":
-                {
-                    string action = root.TryGetProperty("action", out var aEl) ? aEl.GetString() ?? "" : "";
-                    HandlePowerCommand(action);
+                    HandlePowerCommand(GetString(root, "action"));
                     break;
-                }
 
                 case "timer":
-                {
-                    bool cancel = root.TryGetProperty("cancel", out var cEl) && cEl.ValueKind == JsonValueKind.True;
-                    if (cancel)
+                    if (GetBool(root, "cancel"))
                         _power.CancelTimer();
                     else
-                    {
-                        int mins = root.TryGetProperty("minutes", out var mEl) ? mEl.GetInt32() : 30;
-                        string action = root.TryGetProperty("action", out var aEl) ? aEl.GetString() ?? "sleep" : "sleep";
-                        _power.StartTimer(mins, action);
-                    }
+                        _power.StartTimer(GetInt(root, "minutes", 30), GetString(root, "action", "sleep"));
                     break;
-                }
             }
         }
         catch (Exception ex)
@@ -570,19 +576,13 @@ public sealed class RemoteServer : IDisposable
 
     private static bool HandleTextCommand(string text, string mode, bool pressEnter)
     {
-        switch (mode.ToLowerInvariant())
+        return mode.ToLowerInvariant() switch
         {
-            case "type":
-                SystemInputController.TypeText(text, pressEnter);
-                return true;
-            case "clipboard":
-                SystemInputController.SetClipboardText(text);
-                return true;
-            case "open_url":
-                return SystemInputController.OpenUrl(text);
-            default:
-                return false;
-        }
+            "type" => RunTrue(() => SystemInputController.TypeText(text, pressEnter)),
+            "clipboard" => RunTrue(() => SystemInputController.SetClipboardText(text)),
+            "open_url" => SystemInputController.OpenUrl(text),
+            _ => false
+        };
     }
 
     private static bool HandlePowerCommand(string action)
@@ -627,248 +627,13 @@ public sealed class RemoteServer : IDisposable
         }
     }
 
-    private bool IsTokenValid(string? candidate)
-    {
-        if (string.IsNullOrEmpty(_token) || string.IsNullOrEmpty(candidate))
-            return false;
-
-        byte[] expected = Encoding.UTF8.GetBytes(_token);
-        byte[] actual = Encoding.UTF8.GetBytes(candidate);
-        if (expected.Length != actual.Length)
-            return false;
-
-        return CryptographicOperations.FixedTimeEquals(expected, actual);
-    }
-
-    private static JsonDocument? ParseJsonBody(byte[] body)
-    {
-        if (body.Length == 0) return JsonDocument.Parse("{}");
-        try
-        {
-            return JsonDocument.Parse(body);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static byte[] ReadEmbeddedResource(string suffix)
-    {
-        var asm = Assembly.GetExecutingAssembly();
-        string? fullName = asm.GetManifestResourceNames()
-            .FirstOrDefault(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
-
-        if (fullName == null)
-            return [];
-
-        using Stream? s = asm.GetManifestResourceStream(fullName);
-        if (s == null) return [];
-        using var ms = new MemoryStream();
-        s.CopyTo(ms);
-        return ms.ToArray();
-    }
-
-    private static string BuildAuthGateHtml() => """
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>LuminaControl — Доступ</title>
-  <style>
-    :root { color-scheme: dark; }
-    body {
-      margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 20px;
-      background: #121214; color: #F3F4F6;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    }
-    .card {
-      width: 100%; max-width: 380px; background: #1A1D21; border: 1px solid #2A2F35;
-      border-radius: 16px; padding: 24px; box-sizing: border-box;
-    }
-    h1 { margin: 0 0 8px; font-size: 20px; }
-    p { margin: 0 0 18px; color: #9CA3AF; font-size: 14px; line-height: 1.45; }
-    input {
-      width: 100%; box-sizing: border-box; min-height: 48px; padding: 12px 14px;
-      border-radius: 12px; border: 1px solid #2A2F35; background: #121214; color: #F3F4F6;
-      font-size: 15px; margin-bottom: 12px;
-    }
-    button {
-      width: 100%; min-height: 48px; border: 0; border-radius: 12px;
-      background: #6366F1; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer;
-    }
-  </style>
-</head>
-<body>
-  <form class="card" onsubmit="event.preventDefault(); const t=document.getElementById('tok').value.trim(); if(t){ localStorage.setItem('lumina_token', t); location.href='/?token='+encodeURIComponent(t); }">
-    <h1>Нужен токен доступа</h1>
-    <p>Отсканируй QR-код в программе LuminaControl на компьютере или введи секретный токен вручную.</p>
-    <input id="tok" type="password" placeholder="Вставьте токен..." autocomplete="off" required>
-    <button type="submit">Подключиться к ПК</button>
-  </form>
-  <script>
-    const saved = localStorage.getItem('lumina_token');
-    if (saved && !location.search.includes('token=')) {
-      document.getElementById('tok').value = saved;
-    }
-  </script>
-</body>
-</html>
-""";
-
-    private static async Task WriteJsonAsync(NetworkStream stream, int code, string reason, object payload, CancellationToken ct)
-    {
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
-        await WriteResponseAsync(stream, code, reason, "application/json; charset=utf-8", bytes, null, ct).ConfigureAwait(false);
-    }
-
-    private static async Task WriteResponseAsync(
-        NetworkStream stream,
-        int statusCode,
-        string reason,
-        string contentType,
-        byte[] body,
-        string? setCookie,
-        CancellationToken ct)
-    {
-        var sb = new StringBuilder();
-        sb.Append($"HTTP/1.1 {statusCode} {reason}\r\n");
-        sb.Append($"Content-Type: {contentType}\r\n");
-        sb.Append($"Content-Length: {body.Length}\r\n");
-        sb.Append("Cache-Control: no-store\r\n");
-        sb.Append("Connection: close\r\n");
-        if (!string.IsNullOrEmpty(setCookie))
-            sb.Append($"Set-Cookie: {setCookie}\r\n");
-        sb.Append("\r\n");
-
-        byte[] headerBytes = Encoding.ASCII.GetBytes(sb.ToString());
-        await stream.WriteAsync(headerBytes, ct).ConfigureAwait(false);
-        if (body.Length > 0)
-            await stream.WriteAsync(body, ct).ConfigureAwait(false);
-        await stream.FlushAsync(ct).ConfigureAwait(false);
-    }
-
-    private static async Task<ParsedHttpRequest?> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
-    {
-        byte[] buffer = new byte[8192];
-        using var headerMs = new MemoryStream();
-        int headerEndIndex = -1;
-
-        while (headerEndIndex < 0)
-        {
-            int read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
-            if (read <= 0) return null;
-
-            headerMs.Write(buffer, 0, read);
-            if (headerMs.Length > 32 * 1024)
-                return null;
-
-            byte[] current = headerMs.GetBuffer();
-            int len = (int)headerMs.Length;
-            for (int i = 0; i <= len - 4; i++)
-            {
-                if (current[i] == '\r' && current[i + 1] == '\n' && current[i + 2] == '\r' && current[i + 3] == '\n')
-                {
-                    headerEndIndex = i + 4;
-                    break;
-                }
-            }
-        }
-
-        byte[] allBytes = headerMs.ToArray();
-        string headerText = Encoding.ASCII.GetString(allBytes, 0, headerEndIndex);
-        string[] lines = headerText.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length == 0) return null;
-
-        string[] requestLine = lines[0].Split(' ', 3);
-        if (requestLine.Length < 2) return null;
-
-        string method = requestLine[0];
-        string rawTarget = requestLine[1];
-        string path = rawTarget;
-        string? queryToken = null;
-
-        int qIdx = rawTarget.IndexOf('?');
-        if (qIdx >= 0)
-        {
-            path = rawTarget[..qIdx];
-            string query = rawTarget[(qIdx + 1)..];
-            foreach (string pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-            {
-                int eq = pair.IndexOf('=');
-                if (eq > 0 && string.Equals(pair[..eq], "token", StringComparison.OrdinalIgnoreCase))
-                {
-                    queryToken = Uri.UnescapeDataString(pair[(eq + 1)..]);
-                    break;
-                }
-            }
-        }
-
-        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 1; i < lines.Length; i++)
-        {
-            int colon = lines[i].IndexOf(':');
-            if (colon > 0)
-            {
-                string key = lines[i][..colon].Trim();
-                string val = lines[i][(colon + 1)..].Trim();
-                headers[key] = val;
-            }
-        }
-
-        int contentLength = 0;
-        if (headers.TryGetValue("content-length", out string? clStr))
-        {
-            int.TryParse(clStr, out contentLength);
-            contentLength = Math.Clamp(contentLength, 0, 256 * 1024);
-        }
-
-        byte[] body = [];
-        if (contentLength > 0)
-        {
-            body = new byte[contentLength];
-            int alreadyRead = Math.Min(allBytes.Length - headerEndIndex, contentLength);
-            if (alreadyRead > 0)
-                Buffer.BlockCopy(allBytes, headerEndIndex, body, 0, alreadyRead);
-
-            int offset = alreadyRead;
-            while (offset < contentLength)
-            {
-                int r = await stream.ReadAsync(body.AsMemory(offset, contentLength - offset), ct).ConfigureAwait(false);
-                if (r <= 0) break;
-                offset += r;
-            }
-        }
-
-        string? token = queryToken;
-        if (string.IsNullOrEmpty(token) && headers.TryGetValue("x-remote-token", out string? headerTok))
-            token = headerTok;
-
-        if (string.IsNullOrEmpty(token) && headers.TryGetValue("authorization", out string? auth) &&
-            auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-        {
-            token = auth["Bearer ".Length..].Trim();
-        }
-
-        if (string.IsNullOrEmpty(token) && headers.TryGetValue("cookie", out string? cookieHeader))
-        {
-            foreach (string cookie in cookieHeader.Split(';', StringSplitOptions.RemoveEmptyEntries))
-            {
-                string c = cookie.Trim();
-                if (c.StartsWith("lumina_token=", StringComparison.Ordinal))
-                {
-                    token = Uri.UnescapeDataString(c["lumina_token=".Length..]);
-                    break;
-                }
-            }
-        }
-
-        bool isWs = headers.TryGetValue("upgrade", out string? upg) &&
-                    string.Equals(upg, "websocket", StringComparison.OrdinalIgnoreCase);
-
-        return new ParsedHttpRequest(method, path, token, headers, body, isWs);
-    }
+    private static bool RunTrue(Action act) { act(); return true; }
+    private static string GetString(JsonElement el, string prop, string fallback = "") =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
+    private static int GetInt(JsonElement el, string prop, int fallback = 0) =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int num) ? num : fallback;
+    private static bool GetBool(JsonElement el, string prop) =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.True;
 
     public void Dispose()
     {
@@ -877,25 +642,50 @@ public sealed class RemoteServer : IDisposable
         Stop();
     }
 
-    private sealed record ParsedHttpRequest(
-        string Method,
-        string Path,
-        string? Token,
-        Dictionary<string, string> Headers,
-        byte[] Body,
-        bool IsWebSocketUpgrade
-    );
-
     private sealed class WsClient(WebSocket socket, TcpClient tcp) : IDisposable
     {
         private readonly SemaphoreSlim _sendLock = new(1, 1);
+        private readonly HashSet<string> _heldButtons = new(StringComparer.OrdinalIgnoreCase);
+        private readonly object _heldLock = new();
         private bool _disposed;
+
+        public void TrackButtonDown(string button)
+        {
+            lock (_heldLock)
+            {
+                if (!_disposed) _heldButtons.Add(button);
+            }
+        }
+
+        public void TrackButtonUp(string button)
+        {
+            lock (_heldLock)
+            {
+                _heldButtons.Remove(button);
+            }
+        }
+
+        private void ReleaseAllHeldButtons()
+        {
+            List<string> toRelease;
+            lock (_heldLock)
+            {
+                if (_heldButtons.Count == 0) return;
+                toRelease = [.. _heldButtons];
+                _heldButtons.Clear();
+            }
+
+            foreach (string btn in toRelease)
+            {
+                SystemInputController.MouseUp(btn);
+            }
+        }
 
         public async Task SendJsonAsync(object payload, CancellationToken ct)
         {
             if (_disposed || socket.State != WebSocketState.Open) return;
 
-            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(payload, HttpHelper.JsonOptions);
             await _sendLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -913,6 +703,7 @@ public sealed class RemoteServer : IDisposable
 
         public async Task CloseAsync(string reason)
         {
+            ReleaseAllHeldButtons();
             if (_disposed) return;
             try
             {
@@ -928,6 +719,7 @@ public sealed class RemoteServer : IDisposable
 
         public void Dispose()
         {
+            ReleaseAllHeldButtons();
             if (_disposed) return;
             _disposed = true;
             try { socket.Dispose(); } catch { }

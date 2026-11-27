@@ -36,22 +36,33 @@ public static class SystemInputController
         ["escape"] = 0x1B,     // VK_ESCAPE
         ["esc"] = 0x1B,
         ["tab"] = 0x09,        // VK_TAB
-        ["f"] = 0x46,          // 'F' key (fullscreen in players/YouTube)
+        ["f"] = 0x46,          // 'F' key
         ["m"] = 0x4D,
         ["win"] = 0x5B         // VK_LWIN
+    };
+
+    private static readonly Dictionary<string, (ushort Mod, ushort Key)> ComboMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["alt_tab"] = (0x12, 0x09), // VK_MENU + VK_TAB
+        ["ctrl_c"] = (0x11, 0x43),  // VK_CONTROL + C
+        ["ctrl_v"] = (0x11, 0x56),  // VK_CONTROL + V
+        ["ctrl_z"] = (0x11, 0x5A),  // VK_CONTROL + Z
+        ["ctrl_w"] = (0x11, 0x57),  // VK_CONTROL + W
+        ["win_d"] = (0x5B, 0x44)    // VK_LWIN + D
     };
 
     public static bool SendKey(string keyName)
     {
         if (string.IsNullOrWhiteSpace(keyName)) return false;
+        string key = keyName.Trim();
 
-        if (string.Equals(keyName, "alt_tab", StringComparison.OrdinalIgnoreCase))
+        if (ComboMap.TryGetValue(key, out var combo))
         {
-            SendCombo(0x12, 0x09); // VK_MENU + VK_TAB
+            SendCombo(combo.Mod, combo.Key);
             return true;
         }
 
-        if (!KeyMap.TryGetValue(keyName.Trim(), out ushort vk))
+        if (!KeyMap.TryGetValue(key, out ushort vk))
             return false;
 
         SendVirtualKey(vk);
@@ -60,14 +71,22 @@ public static class SystemInputController
 
     public static void TypeText(string text, bool pressEnter = false)
     {
-        if (string.IsNullOrEmpty(text))
-        {
-            if (pressEnter) SendVirtualKey(0x0D);
-            return;
-        }
+        ApplyLiveDiff(0, text, pressEnter);
+    }
 
-        var inputs = new List<INPUT>(text.Length * 2 + 2);
+    public static void ApplyLiveDiff(int eraseCount, string text, bool pressEnter = false)
+    {
+        eraseCount = Math.Clamp(eraseCount, 0, 200);
+        text ??= string.Empty;
         string normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+        var inputs = new List<INPUT>(eraseCount * 2 + normalized.Length * 2 + 2);
+
+        for (int i = 0; i < eraseCount; i++)
+        {
+            inputs.Add(CreateKeyInput(0x08, 0, false));
+            inputs.Add(CreateKeyInput(0x08, 0, true));
+        }
 
         foreach (char ch in normalized)
         {
@@ -135,10 +154,38 @@ public static class SystemInputController
         }
     }
 
+    public static bool MouseDown(string button)
+    {
+        uint flag = button.ToLowerInvariant() switch
+        {
+            "left" => MouseEventFLeftDown,
+            "right" => MouseEventFRightDown,
+            _ => 0
+        };
+        if (flag == 0) return false;
+
+        SendSingleMouseFlag(flag);
+        return true;
+    }
+
+    public static bool MouseUp(string button)
+    {
+        uint flag = button.ToLowerInvariant() switch
+        {
+            "left" => MouseEventFLeftUp,
+            "right" => MouseEventFRightUp,
+            _ => 0
+        };
+        if (flag == 0) return false;
+
+        SendSingleMouseFlag(flag);
+        return true;
+    }
+
     public static void ScrollMouse(int delta)
     {
         if (delta == 0) return;
-        delta = Math.Clamp(delta, -600, 600);
+        delta = Math.Clamp(delta, -1200, 1200);
 
         var input = new INPUT
         {
@@ -215,6 +262,15 @@ public static class SystemInputController
             CreateKeyInput(modifierVk, 0, true)
         ];
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    private static void SendSingleMouseFlag(uint flag)
+    {
+        INPUT[] inputs =
+        [
+            new INPUT { Type = InputMouse, Data = new InputUnion { Mouse = new MOUSEINPUT { DwFlags = flag } } }
+        ];
+        SendInput(1, inputs, Marshal.SizeOf<INPUT>());
     }
 
     private static void SendMouseFlags(uint downFlag, uint upFlag)

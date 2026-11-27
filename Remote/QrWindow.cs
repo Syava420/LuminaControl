@@ -280,7 +280,7 @@ public sealed class QrWindow : Window
 
         var hint = new TextBlock
         {
-            Text = "Наведи камеру телефона (в том же Wi-Fi) на QR-код и добавь страницу на главный экран. При первом запуске разреши доступ в брандмауэре Windows.",
+            Text = "Наведи камеру телефона (в том же Wi-Fi) на QR-код и добавь страницу на главный экран. При первом запуске разреши доступ в брандмауэре Windows. В окнах от имени администратора (например, Диспетчер задач) ввод может блокироваться системой Windows.",
             FontFamily = Styles.MainFont,
             FontSize = 11,
             Foreground = Styles.BrushTextMuted,

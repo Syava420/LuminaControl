@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Net.NetworkInformation;
+using System.Threading;
+using Microsoft.Win32;
 
 namespace LuminaControl.Remote;
 
@@ -8,6 +11,8 @@ public sealed class RemoteManager : IDisposable
     private readonly object _snapshotLock = new();
     private List<MonitorStateDto> _monitorSnapshots = [];
     private bool _linked;
+    private Timer? _netRefreshTimer;
+    private bool _disposed;
 
     public RemoteConfig Config { get; }
     public AudioController Audio { get; }
@@ -37,6 +42,9 @@ public sealed class RemoteManager : IDisposable
         {
             Server.Start(Config.Port, Config.Token);
         }
+
+        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
     }
 
     public void UpdateMonitorsSnapshot(IReadOnlyList<MonitorStateDto> monitors, bool linked, bool broadcastToPhones)
@@ -88,6 +96,35 @@ public sealed class RemoteManager : IDisposable
         return $"http://{ipAddress}:{port}/?token={Uri.EscapeDataString(Config.Token)}";
     }
 
+    private void OnNetworkAddressChanged(object? sender, EventArgs e)
+    {
+        ScheduleRecoveryRefresh(800);
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+        {
+            Logger.Log("RemoteManager: system resumed from sleep, verifying server...");
+            ScheduleRecoveryRefresh(1200);
+        }
+    }
+
+    private void ScheduleRecoveryRefresh(int delayMs)
+    {
+        if (_disposed) return;
+        _netRefreshTimer?.Dispose();
+        _netRefreshTimer = new Timer(_ =>
+        {
+            if (_disposed) return;
+            if (Config.Enabled && !Server.IsRunning)
+            {
+                Server.Start(Config.Port, Config.Token);
+            }
+            StateUpdated?.Invoke();
+        }, null, delayMs, Timeout.Infinite);
+    }
+
     private IReadOnlyList<MonitorStateDto> GetMonitorSnapshots()
     {
         lock (_snapshotLock)
@@ -111,6 +148,11 @@ public sealed class RemoteManager : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        _netRefreshTimer?.Dispose();
         Server.Dispose();
         Power.Dispose();
         Audio.Dispose();
