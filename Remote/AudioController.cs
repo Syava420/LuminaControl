@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace LuminaControl.Remote;
 
-public readonly record struct AudioState(int Volume, bool Muted, bool Available);
+public readonly record struct AudioState(int Volume, bool Muted, bool Available, string DeviceName = "");
 
 public sealed class AudioController : IDisposable
 {
@@ -19,6 +19,7 @@ public sealed class AudioController : IDisposable
     private IMMDeviceEnumerator? _enumerator;
     private IAudioEndpointVolume? _endpointVolume;
     private VolumeNotificationSink? _notifySink;
+    private string _deviceName = string.Empty;
     private DateTime _lastWriteUtc = DateTime.MinValue;
     private int _lastWrittenVolume = -1;
     private bool _lastWrittenMute;
@@ -31,26 +32,35 @@ public sealed class AudioController : IDisposable
         TryAttachEndpoint();
     }
 
+    public AudioState RefreshAndGetState()
+    {
+        lock (_sync)
+        {
+            ReleaseEndpoint();
+        }
+        return GetState();
+    }
+
     public AudioState GetState()
     {
         lock (_sync)
         {
-            if (_disposed) return new AudioState(50, false, false);
+            if (_disposed) return new AudioState(50, false, false, _deviceName);
 
             if (!EnsureEndpoint())
-                return new AudioState(50, false, false);
+                return new AudioState(50, false, false, _deviceName);
 
             try
             {
                 _endpointVolume!.GetMasterVolumeLevelScalar(out float scalar);
                 _endpointVolume.GetMute(out bool muted);
-                return new AudioState(Math.Clamp((int)Math.Round(scalar * 100f), 0, 100), muted, true);
+                return new AudioState(Math.Clamp((int)Math.Round(scalar * 100f), 0, 100), muted, true, _deviceName);
             }
             catch (Exception ex)
             {
                 Logger.Log($"AudioController: GetState failed: {ex.Message}");
                 ReleaseEndpoint();
-                return new AudioState(50, false, false);
+                return new AudioState(50, false, false, _deviceName);
             }
         }
     }
@@ -61,7 +71,7 @@ public sealed class AudioController : IDisposable
         lock (_sync)
         {
             if (_disposed || !EnsureEndpoint())
-                return new AudioState(percent, false, false);
+                return new AudioState(percent, false, false, _deviceName);
 
             try
             {
@@ -71,13 +81,13 @@ public sealed class AudioController : IDisposable
                 _lastWriteUtc = DateTime.UtcNow;
                 _lastWrittenVolume = percent;
                 _lastWrittenMute = muted;
-                return new AudioState(percent, muted, true);
+                return new AudioState(percent, muted, true, _deviceName);
             }
             catch (Exception ex)
             {
                 Logger.Log($"AudioController: SetVolume failed: {ex.Message}");
                 ReleaseEndpoint();
-                return new AudioState(percent, false, false);
+                return new AudioState(percent, false, false, _deviceName);
             }
         }
     }
@@ -87,7 +97,7 @@ public sealed class AudioController : IDisposable
         lock (_sync)
         {
             if (_disposed || !EnsureEndpoint())
-                return new AudioState(50, muted, false);
+                return new AudioState(50, muted, false, _deviceName);
 
             try
             {
@@ -98,13 +108,13 @@ public sealed class AudioController : IDisposable
                 _lastWriteUtc = DateTime.UtcNow;
                 _lastWrittenVolume = vol;
                 _lastWrittenMute = muted;
-                return new AudioState(vol, muted, true);
+                return new AudioState(vol, muted, true, _deviceName);
             }
             catch (Exception ex)
             {
                 Logger.Log($"AudioController: SetMute failed: {ex.Message}");
                 ReleaseEndpoint();
-                return new AudioState(50, muted, false);
+                return new AudioState(50, muted, false, _deviceName);
             }
         }
     }
@@ -148,6 +158,8 @@ public sealed class AudioController : IDisposable
                 _endpointVolume = endpoint;
                 _notifySink = new VolumeNotificationSink(OnEndpointVolumeNotify);
                 _endpointVolume.RegisterControlChangeNotify(_notifySink);
+                var (_, defName, _) = AudioDeviceSwitcher.GetOutputDevices();
+                _deviceName = defName;
                 return true;
             }
             finally
@@ -165,6 +177,7 @@ public sealed class AudioController : IDisposable
 
     private void OnEndpointVolumeNotify(AudioState state)
     {
+        AudioState enriched;
         lock (_sync)
         {
             if ((DateTime.UtcNow - _lastWriteUtc).TotalMilliseconds < 300 &&
@@ -173,8 +186,9 @@ public sealed class AudioController : IDisposable
             {
                 return;
             }
+            enriched = state with { DeviceName = _deviceName };
         }
-        AudioChanged?.Invoke(state);
+        AudioChanged?.Invoke(enriched);
     }
 
     private void ReleaseEndpoint()

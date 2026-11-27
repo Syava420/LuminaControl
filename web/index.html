@@ -42,7 +42,18 @@
 
       <article class="card">
         <div class="card-head">
-          <h2>Звук</h2>
+          <div class="head-title-row">
+            <h2>Звук</h2>
+            <button id="devicesBtn" type="button" class="pill-btn" aria-label="Аудиовыход и Bluetooth">
+              <svg class="bt-glyph" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"></polyline>
+              </svg>
+              <span id="audioDeviceLabel" class="pill-text">Устройства</span>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+          </div>
           <span id="volumeValue" class="value-badge">--%</span>
         </div>
         <div class="volume-row">
@@ -291,6 +302,45 @@
         </div>
       </div>
       <button type="submit" value="close" class="btn btn-surface" autofocus>Закрыть</button>
+    </form>
+  </dialog>
+
+  <dialog id="devicesDialog" closedby="any" aria-labelledby="devicesTitle">
+    <form method="dialog" class="dialog-sheet devices-sheet">
+      <div class="dialog-head">
+        <h2 id="devicesTitle" tabindex="-1" autofocus>Аудио и Bluetooth</h2>
+        <button id="devicesRefreshBtn" type="button" class="icon-btn" aria-label="Обновить список устройств" title="Обновить">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+        </button>
+      </div>
+
+      <div class="devices-scroll">
+        <section class="devices-section" aria-labelledby="audioSectionTitle">
+          <h3 id="audioSectionTitle" class="section-caption">Устройство вывода</h3>
+          <div id="audioDevicesList" class="devices-list">
+            <p class="muted-note">Загрузка...</p>
+          </div>
+        </section>
+
+        <section class="devices-section" aria-labelledby="btSectionTitle">
+          <div class="setting-row">
+            <span id="btSectionTitle" class="section-caption">Bluetooth</span>
+            <label class="switch" aria-label="Включить или выключить Bluetooth">
+              <input id="btRadioToggle" type="checkbox">
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+          <p id="btStatusNote" class="muted-note" hidden></p>
+          <div id="btDevicesList" class="devices-list">
+            <p class="muted-note">Загрузка...</p>
+          </div>
+        </section>
+      </div>
+
+      <button type="submit" value="close" class="btn btn-surface">Закрыть</button>
     </form>
   </dialog>
 

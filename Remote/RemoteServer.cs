@@ -34,7 +34,8 @@ public sealed class RemoteServer : IDisposable
             ["/app.js"] = ("web.app.js", "application/javascript; charset=utf-8"),
             ["/touchpad.js"] = ("web.touchpad.js", "application/javascript; charset=utf-8"),
             ["/keyboard.js"] = ("web.keyboard.js", "application/javascript; charset=utf-8"),
-            ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8")
+            ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
+            ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8")
         };
 
     private readonly AudioController _audio;
@@ -300,6 +301,14 @@ public sealed class RemoteServer : IDisposable
             return;
         }
 
+        if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(req.Path, "/api/devices", StringComparison.Ordinal))
+        {
+            var devices = await BuildDevicesSnapshotAsync().ConfigureAwait(false);
+            await HttpHelper.WriteJsonAsync(stream, 200, "OK", devices, ct).ConfigureAwait(false);
+            return;
+        }
+
         if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase))
         {
             using var doc = HttpHelper.ParseJsonBody(req.Body);
@@ -338,11 +347,58 @@ public sealed class RemoteServer : IDisposable
             }
             case "/api/audio/mute":
             {
-                AudioState audio = root.TryGetProperty("muted", out var mEl) && (mEl.ValueKind == JsonValueKind.True || mEl.ValueKind == JsonValueKind.False)
-                    ? _audio.SetMute(mEl.GetBoolean())
+                AudioState audio = TryGetBool(root, "muted", out bool mutedVal)
+                    ? _audio.SetMute(mutedVal)
                     : _audio.ToggleMute();
                 BroadcastEvent("audio", audio);
                 await HttpHelper.WriteJsonAsync(stream, 200, "OK", audio, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/audio/device":
+            {
+                string id = GetString(root, "id");
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    await HttpHelper.WriteJsonAsync(stream, 400, "Bad Request", new { ok = false, message = "Не выбрано устройство." }, ct).ConfigureAwait(false);
+                    return true;
+                }
+                bool ok = AudioDeviceSwitcher.SetDefaultOutputDevice(id);
+                var audio = _audio.RefreshAndGetState();
+                BroadcastEvent("audio", audio);
+                var state = await BuildDevicesSnapshotAsync().ConfigureAwait(false);
+                string msg = ok
+                    ? (string.IsNullOrEmpty(audio.DeviceName) ? "Аудиовыход переключён" : audio.DeviceName)
+                    : "Не удалось переключить аудиовыход.";
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok, message = msg, state }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/bluetooth/radio":
+            {
+                if (!TryGetBool(root, "enabled", out bool enable))
+                {
+                    await HttpHelper.WriteJsonAsync(stream, 400, "Bad Request", new { ok = false, message = "Не указано состояние enabled." }, ct).ConfigureAwait(false);
+                    return true;
+                }
+                var res = await BluetoothController.SetRadioEnabledAsync(enable).ConfigureAwait(false);
+                var audio = _audio.RefreshAndGetState();
+                BroadcastEvent("audio", audio);
+                var state = await BuildDevicesSnapshotAsync(res.State).ConfigureAwait(false);
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = res.Ok, message = res.Message, state }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/bluetooth/device":
+            {
+                string address = GetString(root, "address");
+                if (string.IsNullOrWhiteSpace(address) || !TryGetBool(root, "connect", out bool connect))
+                {
+                    await HttpHelper.WriteJsonAsync(stream, 400, "Bad Request", new { ok = false, message = "Не указаны параметры устройства." }, ct).ConfigureAwait(false);
+                    return true;
+                }
+                var res = await BluetoothController.SetDeviceConnectedAsync(address, connect).ConfigureAwait(false);
+                var audio = _audio.RefreshAndGetState();
+                BroadcastEvent("audio", audio);
+                var state = await BuildDevicesSnapshotAsync(res.State).ConfigureAwait(false);
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = res.Ok, message = res.Message, state }, ct).ConfigureAwait(false);
                 return true;
             }
             case "/api/input/key":
@@ -621,6 +677,23 @@ public sealed class RemoteServer : IDisposable
         );
     }
 
+    private async Task<object> BuildDevicesSnapshotAsync(BluetoothStateDto? knownBluetooth = null)
+    {
+        var (defaultId, defaultName, audioDevices) = AudioDeviceSwitcher.GetOutputDevices();
+        var bluetooth = knownBluetooth ?? await BluetoothController.GetStateAsync().ConfigureAwait(false);
+        return new
+        {
+            audio = new
+            {
+                defaultId,
+                defaultName,
+                devices = audioDevices
+            },
+            bluetooth,
+            audioState = _audio.GetState()
+        };
+    }
+
     private void BroadcastEvent(string eventType, object data)
     {
         if (_clients.IsEmpty) return;
@@ -638,6 +711,17 @@ public sealed class RemoteServer : IDisposable
         el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int num) ? num : fallback;
     private static bool GetBool(JsonElement el, string prop) =>
         el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.True;
+
+    private static bool TryGetBool(JsonElement el, string prop, out bool value)
+    {
+        if (el.TryGetProperty(prop, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False))
+        {
+            value = v.GetBoolean();
+            return true;
+        }
+        value = false;
+        return false;
+    }
 
     public void Dispose()
     {

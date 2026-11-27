@@ -1,6 +1,7 @@
 import { initSettings, attachDialogLightDismissFallback } from './settings.js';
 import { initTouchpad } from './touchpad.js';
 import { initKeyboard } from './keyboard.js';
+import { initDevices } from './devices.js';
 
 const urlParams = new URLSearchParams(location.search);
 const urlToken = urlParams.get('token');
@@ -44,6 +45,7 @@ let isDraggingVolume = false;
 const draggingMonitors = new Set();
 
 let touchpadApi = null;
+let devicesApi = null;
 
 function syncSliderVisual(slider, customText) {
   if (!slider) return;
@@ -359,6 +361,10 @@ function renderAudio(audio) {
   muteIconOn.hidden = currentMuted;
   muteIconOff.hidden = !currentMuted;
 
+  if (audio.deviceName) {
+    devicesApi?.setAudioDeviceLabel(audio.deviceName);
+  }
+
   if (!isDraggingVolume) {
     volumeSlider.value = String(audio.volume ?? 50);
     syncSliderVisual(volumeSlider);
@@ -409,6 +415,13 @@ touchpadApi = initTouchpad({
 
 initKeyboard({
   sendReliable,
+  haptic,
+  showToast
+});
+
+devicesApi = initDevices({
+  token,
+  onAudioState: renderAudio,
   haptic,
   showToast
 });
@@ -582,3 +595,4 @@ window.addEventListener('online', () => {
 
 refreshHttpState();
 connectWebSocket();
+setTimeout(() => devicesApi?.refreshSilent(), 250);
