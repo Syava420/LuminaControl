@@ -43,12 +43,15 @@ public static class SystemInputController
 
     private static readonly Dictionary<string, (ushort Mod, ushort Key)> ComboMap = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["alt_tab"] = (0x12, 0x09), // VK_MENU + VK_TAB
-        ["ctrl_c"] = (0x11, 0x43),  // VK_CONTROL + C
-        ["ctrl_v"] = (0x11, 0x56),  // VK_CONTROL + V
-        ["ctrl_z"] = (0x11, 0x5A),  // VK_CONTROL + Z
-        ["ctrl_w"] = (0x11, 0x57),  // VK_CONTROL + W
-        ["win_d"] = (0x5B, 0x44)    // VK_LWIN + D
+        ["alt_tab"] = (0x12, 0x09),   // VK_MENU + Tab
+        ["alt_left"] = (0x12, 0x25),  // Browser/Explorer Back
+        ["alt_right"] = (0x12, 0x27), // Browser/Explorer Forward
+        ["win_tab"] = (0x5B, 0x09),   // Task View (Mission Control)
+        ["ctrl_c"] = (0x11, 0x43),    // VK_CONTROL + C
+        ["ctrl_v"] = (0x11, 0x56),    // VK_CONTROL + V
+        ["ctrl_z"] = (0x11, 0x5A),    // VK_CONTROL + Z
+        ["ctrl_w"] = (0x11, 0x57),    // VK_CONTROL + W
+        ["win_d"] = (0x5B, 0x44)      // VK_LWIN + D
     };
 
     public static bool SendKey(string keyName)
@@ -201,6 +204,32 @@ public static class SystemInputController
         };
 
         SendInput(1, [input], Marshal.SizeOf<INPUT>());
+    }
+
+    public static void ZoomMouse(int delta)
+    {
+        if (delta == 0) return;
+        delta = Math.Clamp(delta, -600, 600);
+
+        INPUT[] inputs =
+        [
+            CreateKeyInput(0x11, 0, false), // VK_CONTROL down
+            new INPUT
+            {
+                Type = InputMouse,
+                Data = new InputUnion
+                {
+                    Mouse = new MOUSEINPUT
+                    {
+                        MouseData = unchecked((uint)delta),
+                        DwFlags = MouseEventFWheel
+                    }
+                }
+            },
+            CreateKeyInput(0x11, 0, true)   // VK_CONTROL up
+        ];
+
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }
 
     public static void SetClipboardText(string text)

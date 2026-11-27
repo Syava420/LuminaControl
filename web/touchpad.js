@@ -1,7 +1,12 @@
 import { attachDialogLightDismissFallback } from './settings.js';
 
+const SINGLE_TAP_WINDOW_MS = 180;
+const DOUBLE_TAP_HOLD_MS = 220;
+const LONG_PRESS_DRAG_MS = 340;
+
 export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, haptic }) {
   const touchpad = document.getElementById('touchpad');
+  const gestureBadge = document.getElementById('touchpadBadge');
   const dragLockBtn = document.getElementById('dragLockBtn');
   const gesturesHelpBtn = document.getElementById('gesturesHelpBtn');
   const gesturesDialog = document.getElementById('gesturesDialog');
@@ -11,30 +16,77 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
   let maxPointerCount = 0;
   let movedDistance = 0;
   let prevCentroid = null;
+  let startCentroid = null;
+
   let accumX = 0;
   let accumY = 0;
   let accumScroll = 0;
+  let accumPinch = 0;
+  let prevPinchDist = 0;
+  let startPinchDist = 0;
 
-  let lastSingleTapTime = 0;
-  let potentialTapDrag = false;
-  let isTapDragging = false;
+  let multiMode = null; // 'scroll' | 'pinch' | 'swipe-x' | 'three'
+  let multiSwipeTriggered = false;
+
+  let pendingClickTimer = null;
+  let doubleTapHoldTimer = null;
+  let longPressTimer = null;
+  let badgeHideTimer = null;
+
+  let isDoubleTapCandidate = false;
+  let isDragActive = false;
   let heldDragLock = false;
-  let tapDragHoldTimer = null;
+
+  function showPadBadge(text, sticky = false) {
+    clearTimeout(badgeHideTimer);
+    if (!text) {
+      gestureBadge.hidden = true;
+      return;
+    }
+    gestureBadge.textContent = text;
+    gestureBadge.hidden = false;
+    if (!sticky) {
+      badgeHideTimer = setTimeout(() => {
+        if (!isDragActive && !heldDragLock) {
+          gestureBadge.hidden = true;
+        }
+      }, 1100);
+    }
+  }
 
   function updateDragVisuals() {
-    const dragging = isTapDragging || heldDragLock;
+    const dragging = isDragActive || heldDragLock;
     touchpad.classList.toggle('is-dragging', dragging);
     dragLockBtn.setAttribute('aria-pressed', String(heldDragLock));
     dragLockBtn.classList.toggle('is-locked', heldDragLock);
+    if (dragging) {
+      showPadBadge('ЛКМ зажата — тащи', true);
+    } else {
+      showPadBadge('');
+    }
+  }
+
+  function cancelPendingSingleClick() {
+    if (pendingClickTimer) {
+      clearTimeout(pendingClickTimer);
+      pendingClickTimer = null;
+    }
+  }
+
+  function cancelHoldTimers() {
+    clearTimeout(doubleTapHoldTimer);
+    clearTimeout(longPressTimer);
+    doubleTapHoldTimer = null;
+    longPressTimer = null;
   }
 
   function releaseHeldMouse() {
-    clearTimeout(tapDragHoldTimer);
-    tapDragHoldTimer = null;
-    potentialTapDrag = false;
+    cancelHoldTimers();
+    cancelPendingSingleClick();
+    isDoubleTapCandidate = false;
 
-    const wasHeld = isTapDragging || heldDragLock;
-    isTapDragging = false;
+    const wasHeld = isDragActive || heldDragLock;
+    isDragActive = false;
     heldDragLock = false;
     updateDragVisuals();
 
@@ -47,16 +99,21 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
     }
   }
 
-  function beginTapDrag() {
-    if (isTapDragging || heldDragLock) return;
-    clearTimeout(tapDragHoldTimer);
-    tapDragHoldTimer = null;
-    potentialTapDrag = false;
-    isTapDragging = true;
-    lastSingleTapTime = 0;
+  function activateDrag() {
+    if (isDragActive || heldDragLock) return;
+    cancelHoldTimers();
+    cancelPendingSingleClick();
+    isDoubleTapCandidate = false;
+    isDragActive = true;
     updateDragVisuals();
     haptic();
     sendWs({ type: 'mouse_down', button: 'left' });
+  }
+
+  function sendKey(key, badgeLabel) {
+    haptic();
+    if (badgeLabel) showPadBadge(badgeLabel);
+    sendReliable({ type: 'key', key }, '/api/input/key', { key }).catch(() => {});
   }
 
   function getCentroid() {
@@ -70,11 +127,24 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
     return { x: x / n, y: y / n };
   }
 
+  function getTwoFingerDistance() {
+    if (activePointers.size < 2) return 0;
+    const it = activePointers.values();
+    const p1 = it.next().value;
+    const p2 = it.next().value;
+    return Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  }
+
+  // Prevent tapping the floating help button from triggering touchpad pointer events
+  gesturesHelpBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+  });
+
   touchpad.addEventListener('pointerdown', (e) => {
     ensureAlive();
     touchpad.setPointerCapture(e.pointerId);
-
     const now = performance.now();
+
     if (activePointers.size === 0) {
       gestureStartTime = now;
       maxPointerCount = 0;
@@ -82,30 +152,51 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
       accumX = 0;
       accumY = 0;
       accumScroll = 0;
+      accumPinch = 0;
+      multiMode = null;
+      multiSwipeTriggered = false;
+      cancelHoldTimers();
 
-      potentialTapDrag = !heldDragLock && (now - lastSingleTapTime <= 320);
-      if (potentialTapDrag) {
-        tapDragHoldTimer = setTimeout(() => {
-          if (potentialTapDrag && activePointers.size === 1) {
-            beginTapDrag();
+      if (!heldDragLock && pendingClickTimer) {
+        // Second tap arrived inside double-tap window: cancel Click #1 so titlebar never toggles!
+        cancelPendingSingleClick();
+        isDoubleTapCandidate = true;
+        doubleTapHoldTimer = setTimeout(() => {
+          if (isDoubleTapCandidate && activePointers.size === 1) {
+            activateDrag();
           }
-        }, 145);
+        }, DOUBLE_TAP_HOLD_MS);
+      } else if (!heldDragLock) {
+        isDoubleTapCandidate = false;
+        longPressTimer = setTimeout(() => {
+          if (activePointers.size === 1 && movedDistance < 6 && !isDragActive) {
+            activateDrag();
+          }
+        }, LONG_PRESS_DRAG_MS);
       }
     } else {
-      clearTimeout(tapDragHoldTimer);
-      tapDragHoldTimer = null;
-      potentialTapDrag = false;
+      cancelHoldTimers();
+      cancelPendingSingleClick();
+      isDoubleTapCandidate = false;
     }
 
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     maxPointerCount = Math.max(maxPointerCount, activePointers.size);
     prevCentroid = getCentroid();
+    startCentroid = { ...prevCentroid };
+
+    if (activePointers.size === 2) {
+      startPinchDist = getTwoFingerDistance();
+      prevPinchDist = startPinchDist;
+    }
+
     touchpad.classList.add('is-active');
   });
 
   touchpad.addEventListener('pointermove', (e) => {
     if (!activePointers.has(e.pointerId)) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
     const c = getCentroid();
     if (!prevCentroid) {
       prevCentroid = c;
@@ -117,12 +208,18 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
     prevCentroid = c;
     movedDistance += Math.hypot(dxRaw, dyRaw);
 
-    if (potentialTapDrag && activePointers.size === 1 && movedDistance >= 4) {
-      beginTapDrag();
+    if (movedDistance >= 6 && longPressTimer) {
+      clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+
+    if (isDoubleTapCandidate && activePointers.size === 1 && movedDistance >= 4) {
+      activateDrag();
     }
 
     const prefs = getPrefs();
-    if (activePointers.size === 1) {
+
+    if (activePointers.size === 1 && maxPointerCount === 1) {
       const speed = Math.hypot(dxRaw, dyRaw);
       const accel = speed > 10 ? 1.65 : speed > 4 ? 1.25 : 0.95;
       const factor = accel * prefs.sensitivity;
@@ -135,13 +232,69 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
         accumY -= sendDy;
         sendWs({ type: 'mouse_move', dx: sendDx, dy: sendDy });
       }
-    } else if (activePointers.size >= 2) {
-      const direction = prefs.invertScroll ? -1 : 1;
-      accumScroll += dyRaw * 4.5 * direction;
-      const wheel = Math.trunc(accumScroll);
-      if (Math.abs(wheel) >= 40) {
-        accumScroll -= wheel;
-        sendWs({ type: 'mouse_scroll', delta: wheel });
+      return;
+    }
+
+    if (activePointers.size === 2 && maxPointerCount === 2) {
+      const currDist = getTwoFingerDistance();
+      const totalDx = startCentroid ? c.x - startCentroid.x : 0;
+      const totalDy = startCentroid ? c.y - startCentroid.y : 0;
+      const totalPinchDelta = currDist - startPinchDist;
+
+      if (!multiMode) {
+        if (Math.abs(totalPinchDelta) > 18 && Math.abs(totalPinchDelta) > Math.hypot(totalDx, totalDy) * 1.25) {
+          multiMode = 'pinch';
+        } else if (Math.abs(totalDx) > 28 && Math.abs(totalDx) > Math.abs(totalDy) * 1.5) {
+          multiMode = 'swipe-x';
+        } else if (Math.abs(totalDy) > 10) {
+          multiMode = 'scroll';
+        }
+      }
+
+      if (multiMode === 'pinch') {
+        const dPinch = currDist - prevPinchDist;
+        accumPinch += dPinch * 3.5;
+        const zoomStep = Math.trunc(accumPinch);
+        if (Math.abs(zoomStep) >= 60) {
+          accumPinch -= zoomStep;
+          sendWs({ type: 'mouse_zoom', delta: zoomStep });
+          showPadBadge(zoomStep > 0 ? 'Масштаб +' : 'Масштаб −');
+        }
+      } else if (multiMode === 'swipe-x') {
+        if (!multiSwipeTriggered && Math.abs(totalDx) >= 56) {
+          multiSwipeTriggered = true;
+          if (totalDx < 0) sendKey('alt_left', '← Назад');
+          else sendKey('alt_right', 'Вперёд →');
+        }
+      } else if (multiMode === 'scroll') {
+        const direction = prefs.invertScroll ? -1 : 1;
+        accumScroll += dyRaw * 4.8 * direction;
+        const wheel = Math.trunc(accumScroll);
+        if (Math.abs(wheel) >= 40) {
+          accumScroll -= wheel;
+          sendWs({ type: 'mouse_scroll', delta: wheel });
+        }
+      }
+
+      prevPinchDist = currDist;
+      return;
+    }
+
+    if (activePointers.size >= 3) {
+      multiMode = 'three';
+      if (!multiSwipeTriggered && startCentroid) {
+        const totalDx = c.x - startCentroid.x;
+        const totalDy = c.y - startCentroid.y;
+        if (totalDy < -52 && Math.abs(totalDy) > Math.abs(totalDx)) {
+          multiSwipeTriggered = true;
+          sendKey('win_tab', 'Обзор окон');
+        } else if (totalDy > 52 && Math.abs(totalDy) > Math.abs(totalDx)) {
+          multiSwipeTriggered = true;
+          sendKey('win_d', 'Рабочий стол');
+        } else if (Math.abs(totalDx) > 56 && Math.abs(totalDx) > Math.abs(totalDy)) {
+          multiSwipeTriggered = true;
+          sendKey('alt_tab', 'Окно ⇄');
+        }
       }
     }
   });
@@ -157,16 +310,16 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
 
     touchpad.classList.remove('is-active');
     prevCentroid = null;
-    clearTimeout(tapDragHoldTimer);
-    tapDragHoldTimer = null;
+    startCentroid = null;
+    cancelHoldTimers();
 
     if (e.type === 'pointercancel') {
       releaseHeldMouse();
       return;
     }
 
-    if (isTapDragging) {
-      isTapDragging = false;
+    if (isDragActive) {
+      isDragActive = false;
       updateDragVisuals();
       sendReliable(
         { type: 'mouse_up', button: 'left' },
@@ -176,9 +329,8 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
       return;
     }
 
-    const now = performance.now();
-    const elapsed = now - gestureStartTime;
-    const isShortTap = elapsed < 260 && movedDistance < 10;
+    const elapsed = performance.now() - gestureStartTime;
+    const isShortTap = elapsed < 250 && movedDistance < 10;
 
     if (isShortTap) {
       if (heldDragLock) {
@@ -186,28 +338,47 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
         return;
       }
 
-      haptic();
-      if (maxPointerCount >= 2) {
-        lastSingleTapTime = 0;
-        potentialTapDrag = false;
+      if (maxPointerCount === 3) {
+        sendKey('play_pause', '⏯ Пауза / Плей');
+        return;
+      }
+
+      if (maxPointerCount === 2) {
+        haptic();
+        showPadBadge('ПКМ');
         sendReliable(
           { type: 'mouse_click', button: 'right' },
           '/api/input/mouse',
           { kind: 'click', button: 'right' }
         ).catch(() => {});
-      } else {
-        const wasSecondTap = potentialTapDrag;
-        potentialTapDrag = false;
-        lastSingleTapTime = wasSecondTap ? 0 : now;
+        return;
+      }
+
+      if (isDoubleTapCandidate) {
+        isDoubleTapCandidate = false;
+        haptic();
+        showPadBadge('2× Клик');
+        sendReliable(
+          { type: 'mouse_click', button: 'double' },
+          '/api/input/mouse',
+          { kind: 'click', button: 'double' }
+        ).catch(() => {});
+        return;
+      }
+
+      // Wait briefly before firing single left-click so tap+drag never triggers accidental double-click
+      cancelPendingSingleClick();
+      pendingClickTimer = setTimeout(() => {
+        pendingClickTimer = null;
+        haptic();
         sendReliable(
           { type: 'mouse_click', button: 'left' },
           '/api/input/mouse',
           { kind: 'click', button: 'left' }
         ).catch(() => {});
-      }
+      }, SINGLE_TAP_WINDOW_MS);
     } else {
-      potentialTapDrag = false;
-      lastSingleTapTime = 0;
+      isDoubleTapCandidate = false;
     }
   }
 

@@ -526,6 +526,10 @@ public sealed class RemoteServer : IDisposable
                     SystemInputController.ScrollMouse(GetInt(root, "delta"));
                     break;
 
+                case "mouse_zoom":
+                    SystemInputController.ZoomMouse(GetInt(root, "delta"));
+                    break;
+
                 case "brightness":
                     _setBrightness(GetString(root, "id"), Math.Clamp(GetInt(root, "value", 50), 0, 100));
                     break;

@@ -40,7 +40,7 @@
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.16);
   --target-size: 44px;
-  --nav-height: 68px;
+  --nav-height: 62px;
 }
 
 @media (pointer: coarse) {
@@ -62,7 +62,7 @@
     min-block-size: 100dvh;
     background: var(--bg);
     overflow-wrap: break-word;
-    padding-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 16px);
+    padding-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 12px);
   }
 
   h1, h2 {
@@ -87,9 +87,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: max(10px, env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) 10px max(14px, env(safe-area-inset-left, 0px));
-    background: rgba(18, 18, 20, 0.9);
+    gap: 8px;
+    padding: max(6px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+    background: rgba(18, 18, 20, 0.92);
     backdrop-filter: blur(14px);
     border-bottom: 1px solid var(--border);
   }
@@ -97,39 +97,43 @@
   .header-brand {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-inline-size: 0;
   }
 
   .brand-mark {
-    inline-size: 10px;
-    block-size: 10px;
+    inline-size: 9px;
+    block-size: 9px;
     flex-shrink: 0;
     border-radius: 50%;
     background: var(--accent);
-    box-shadow: 0 0 12px var(--accent);
-  }
-
-  .brand-meta {
-    min-inline-size: 0;
+    box-shadow: 0 0 10px var(--accent);
   }
 
   .brand-title {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 700;
     line-height: 1.2;
+    flex-shrink: 0;
   }
 
-  .brand-sub {
-    font-size: 12px;
+  .brand-pc {
+    font-size: 11px;
     color: var(--text-muted);
-    line-height: 1.2;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 8px;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .header-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-shrink: 0;
   }
 
@@ -153,8 +157,8 @@
   .status-pill {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 8px 12px;
+    gap: 6px;
+    padding: 6px 11px;
     border-radius: 999px;
     border: 1px solid var(--border);
     background: var(--card);
@@ -184,33 +188,43 @@
   .app-main {
     max-inline-size: 560px;
     margin-inline: auto;
-    padding: 12px max(12px, env(safe-area-inset-right, 0px)) 16px max(12px, env(safe-area-inset-left, 0px));
+    padding: 10px max(10px, env(safe-area-inset-right, 0px)) 14px max(10px, env(safe-area-inset-left, 0px));
   }
 
   .tab-panel {
     display: grid;
-    gap: 12px;
+    gap: 10px;
   }
 
   .card {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 16px;
-    padding: 14px;
+    padding: 12px;
     display: grid;
-    gap: 12px;
+    gap: 10px;
+  }
+
+  .card-touchpad {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .card-compact {
+    padding: 11px 12px;
+    gap: 9px;
   }
 
   .card-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
   }
 
   .card-head h2 {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 700;
     color: var(--text);
   }
@@ -222,18 +236,6 @@
     color: #c7d2fe;
     font-size: 11px;
     font-weight: 600;
-  }
-
-  .help-btn {
-    padding: 6px 12px;
-    border-radius: 999px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-elevated);
-    color: var(--text-muted);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    touch-action: manipulation;
   }
 
   .muted-note {
@@ -394,7 +396,7 @@
     justify-content: center;
     gap: 8px;
     min-block-size: var(--target-size);
-    padding: 10px 12px;
+    padding: 8px 10px;
     border-radius: 12px;
     border: 1px solid var(--border);
     background: var(--bg-elevated);
@@ -481,7 +483,7 @@
 
   .timer-block {
     border-top: 1px solid var(--border);
-    padding-top: 12px;
+    padding-top: 10px;
     display: grid;
     gap: 10px;
   }
@@ -516,7 +518,7 @@
   .seg-btn {
     min-block-size: var(--target-size);
     min-inline-size: var(--target-size);
-    padding: 6px 12px;
+    padding: 4px 11px;
     border: 0;
     border-radius: 8px;
     background: transparent;
@@ -556,7 +558,7 @@
   /* Touchpad & Keyboard tab */
   .touchpad-surface {
     position: relative;
-    min-block-size: clamp(190px, 33dvh, 280px);
+    min-block-size: clamp(248px, 44dvh, 370px);
     border-radius: 14px;
     border: 1px solid var(--border-strong);
     background-color: #131518;
@@ -564,7 +566,7 @@
     background-size: 18px 18px;
     display: grid;
     place-items: center;
-    padding: 12px;
+    padding: 14px;
     text-align: center;
     touch-action: none;
     user-select: none;
@@ -577,12 +579,43 @@
 
   .touchpad-surface.is-dragging {
     border-color: #818cf8;
-    box-shadow: inset 0 0 0 2px rgba(99, 102, 241, 0.55);
+    background-color: #151722;
+    box-shadow: inset 0 0 0 2px rgba(99, 102, 241, 0.65);
+  }
+
+  .pad-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    pointer-events: none;
+  }
+
+  .pad-help-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    padding: 6px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: rgba(26, 29, 33, 0.88);
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
   }
 
   .touchpad-watermark {
     font-size: 12px;
-    color: rgba(156, 163, 175, 0.5);
+    color: rgba(156, 163, 175, 0.48);
     pointer-events: none;
   }
 
@@ -606,7 +639,7 @@
 
   .live-input-wrap input {
     inline-size: 100%;
-    padding: 11px 14px;
+    padding: 10px 14px;
     border-radius: 12px;
     border: 1px solid var(--border-strong);
     background: var(--bg);
@@ -707,7 +740,7 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
-    padding: 8px max(12px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+    padding: 6px max(12px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
     background: rgba(18, 18, 20, 0.94);
     backdrop-filter: blur(16px);
     border-top: 1px solid var(--border);
@@ -718,7 +751,7 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    min-block-size: 48px;
+    min-block-size: 46px;
     border: 1px solid transparent;
     border-radius: 12px;
     background: transparent;
@@ -739,7 +772,7 @@
   .toast {
     position: fixed;
     left: 50%;
-    bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 14px);
+    bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 12px);
     transform: translateX(-50%);
     z-index: 40;
     padding: 10px 16px;
