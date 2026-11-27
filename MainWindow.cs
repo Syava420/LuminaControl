@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Shapes;
 using System.Windows.Threading;
+using LuminaControl.Remote;
 
 namespace LuminaControl;
 
@@ -14,21 +17,27 @@ public class MainWindow : Window
 {
     private List<IMonitor> _monitors = [];
     private readonly List<MonitorControlGroup> _controlGroups = [];
+    private readonly RemoteManager? _remoteManager;
+    private QrWindow? _qrWindow;
     
     private StackPanel _monitorContainer = null!;
     private TextBlock _statusText = null!;
     private CheckBox _linkToggle = null!;
     private CheckBox _startupToggle = null!;
     private Button _refreshBtn = null!;
+    private Button _remoteBtn = null!;
+    private Ellipse _remoteDot = null!;
     
     private bool _isUpdatingLinked;
+    private bool _isUpdatingFromRemote;
     private readonly Action<bool> _onStartupChanged;
 
     public bool AllowClose { get; set; }
 
-    public MainWindow(bool startWithWindows, Action<bool> onStartupChanged)
+    public MainWindow(bool startWithWindows, Action<bool> onStartupChanged, RemoteManager? remoteManager = null)
     {
         _onStartupChanged = onStartupChanged;
+        _remoteManager = remoteManager;
 
         // Window Configuration
         Title = "LuminaControl";
@@ -50,6 +59,13 @@ public class MainWindow : Window
 
         // Create Visual Hierarchy
         InitializeUI(startWithWindows);
+
+        if (_remoteManager != null)
+        {
+            _remoteManager.OnRemoteBrightnessRequested = HandleRemoteBrightness;
+            _remoteManager.StateUpdated += () => Dispatcher.InvokeAsync(UpdateRemoteButtonIndicator);
+            UpdateRemoteButtonIndicator();
+        }
         
         // Initial Monitor Discovery
         RefreshMonitors();
@@ -169,8 +185,12 @@ public class MainWindow : Window
         contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header
         contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Monitor list
 
-        // Header labels
-        var headerStack = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        // Header row (title left + Remote QR button right)
+        var headerRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var headerStack = new StackPanel();
         var headerTitle = new TextBlock
         {
             Text = "Яркость экранов",
@@ -190,7 +210,38 @@ public class MainWindow : Window
         };
         headerStack.Children.Add(headerTitle);
         headerStack.Children.Add(_statusText);
-        contentGrid.Children.Add(headerStack);
+        headerRow.Children.Add(headerStack);
+
+        _remoteDot = new Ellipse
+        {
+            Width = 7,
+            Height = 7,
+            Fill = Styles.BrushTextMuted,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0)
+        };
+        var remoteBtnContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        remoteBtnContent.Children.Add(_remoteDot);
+        remoteBtnContent.Children.Add(new TextBlock
+        {
+            Text = "Пульт",
+            FontFamily = Styles.MainFont,
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _remoteBtn = new Button
+        {
+            Content = remoteBtnContent,
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = Cursors.Hand
+        };
+        Styles.StyleActionButton(_remoteBtn);
+        _remoteBtn.Padding = new Thickness(11, 7, 11, 7);
+        _remoteBtn.Click += (s, e) => OpenQrWindow();
+        Grid.SetColumn(_remoteBtn, 1);
+        headerRow.Children.Add(_remoteBtn);
+
+        contentGrid.Children.Add(headerRow);
 
         // ScrollViewer for monitor list
         var scrollViewer = new ScrollViewer
@@ -235,6 +286,8 @@ public class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
         Styles.StyleCheckBoxAsSwitch(_linkToggle);
+        _linkToggle.Checked += (s, e) => PushMonitorSnapshot(broadcast: true);
+        _linkToggle.Unchecked += (s, e) => PushMonitorSnapshot(broadcast: true);
 
         _startupToggle = new CheckBox
         {
@@ -310,6 +363,7 @@ public class MainWindow : Window
                 }
             }
 
+            PushMonitorSnapshot(broadcast: true);
             _refreshBtn.IsEnabled = true;
         });
     }
@@ -384,8 +438,13 @@ public class MainWindow : Window
                 int currentBrightness = monitor.GetBrightness();
                 Dispatcher.Invoke(() =>
                 {
+                    _isUpdatingLinked = true;
+                    _isUpdatingFromRemote = true;
                     slider.Value = currentBrightness;
                     valueText.Text = $"{currentBrightness}%";
+                    _isUpdatingFromRemote = false;
+                    _isUpdatingLinked = false;
+                    PushMonitorSnapshot(broadcast: true);
                 });
             });
         }
@@ -416,7 +475,101 @@ public class MainWindow : Window
             }
 
             controlGroup.UpdateBrightness(newValue);
+            bool shouldBroadcast = !_isUpdatingFromRemote || (_linkToggle.IsChecked == true && _controlGroups.Count > 1);
+            PushMonitorSnapshot(broadcast: shouldBroadcast);
         };
+    }
+
+    public void OpenQrWindow()
+    {
+        if (_remoteManager == null) return;
+
+        if (_qrWindow == null)
+        {
+            _qrWindow = new QrWindow(_remoteManager);
+            _qrWindow.Closed += (_, _) => _qrWindow = null;
+            _qrWindow.Show();
+        }
+        else
+        {
+            if (!_qrWindow.IsVisible) _qrWindow.Show();
+            _qrWindow.Activate();
+            _qrWindow.Focus();
+        }
+    }
+
+    private void UpdateRemoteButtonIndicator()
+    {
+        if (_remoteManager == null || _remoteDot == null) return;
+
+        if (!_remoteManager.Config.Enabled)
+        {
+            _remoteDot.Fill = Styles.BrushTextMuted;
+        }
+        else if (!string.IsNullOrEmpty(_remoteManager.Server.LastError))
+        {
+            _remoteDot.Fill = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44));
+        }
+        else if (_remoteManager.Server.IsRunning)
+        {
+            _remoteDot.Fill = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
+        }
+        else
+        {
+            _remoteDot.Fill = Styles.BrushTextMuted;
+        }
+    }
+
+    private void PushMonitorSnapshot(bool broadcast)
+    {
+        if (_remoteManager == null) return;
+
+        var list = _controlGroups
+            .Select(g => new MonitorStateDto(
+                g.Monitor.Id,
+                g.Monitor.Name,
+                g.Monitor.IsInternal,
+                (int)Math.Round(g.Slider.Value)))
+            .ToList();
+
+        _remoteManager.UpdateMonitorsSnapshot(list, _linkToggle.IsChecked == true, broadcast);
+    }
+
+    private void HandleRemoteBrightness(string id, int value)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_controlGroups.Count == 0) return;
+
+            IEnumerable<MonitorControlGroup> targets = string.Equals(id, "__all__", StringComparison.Ordinal)
+                ? _controlGroups
+                : _controlGroups.Where(g => string.Equals(g.Monitor.Id, id, StringComparison.Ordinal));
+
+            if (!targets.Any() && string.IsNullOrEmpty(id))
+            {
+                targets = [_controlGroups[0]];
+            }
+
+            _isUpdatingFromRemote = true;
+            try
+            {
+                foreach (var group in targets)
+                {
+                    if ((int)Math.Round(group.Slider.Value) != value)
+                    {
+                        group.Slider.Value = value;
+                    }
+                    else
+                    {
+                        group.UpdateBrightness(value);
+                    }
+                }
+            }
+            finally
+            {
+                _isUpdatingFromRemote = false;
+            }
+        });
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -428,6 +581,7 @@ public class MainWindow : Window
         }
         else
         {
+            _qrWindow?.Close();
             base.OnClosing(e);
         }
     }

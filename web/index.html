@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121214">
+  <title>LuminaControl — Пульт ПК</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div class="brand-meta">
+        <h1 class="brand-title">LuminaControl</h1>
+        <p id="pcName" class="brand-sub">Подключение к ПК...</p>
+      </div>
+    </div>
+    <button id="statusBtn" type="button" class="status-pill" data-state="connecting" aria-label="Статус подключения, нажать для переподключения">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="statusLabel">Подключение...</span>
+    </button>
+  </header>
+
+  <main class="app-main">
+    <section id="panel-remote" class="tab-panel" role="tabpanel" aria-labelledby="tab-remote">
+      <article class="card">
+        <div class="card-head">
+          <h2>Яркость экранов</h2>
+          <span id="linkedBadge" class="chip" hidden>Связаны</span>
+        </div>
+        <div id="monitorsList" class="stack-md">
+          <p class="muted-note">Загрузка мониторов...</p>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Звук</h2>
+          <span id="volumeValue" class="value-badge">--%</span>
+        </div>
+        <div class="volume-row">
+          <button id="muteBtn" type="button" class="icon-toggle" aria-pressed="false" aria-label="Выключить или включить звук">
+            <svg id="muteIconOn" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+            <svg id="muteIconOff" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <line x1="23" y1="9" x2="17" y2="15"></line>
+              <line x1="17" y1="9" x2="23" y2="15"></line>
+            </svg>
+          </button>
+          <input id="volumeSlider" type="range" min="0" max="100" step="1" value="50" aria-label="Громкость системы">
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Кино и плеер</h2>
+        </div>
+        <div class="media-primary">
+          <button type="button" class="btn btn-surface" data-key="left" aria-label="Назад 5 секунд">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 19 2 12 11 5 11 19"></polygon><polygon points="22 19 13 12 22 5 22 19"></polygon></svg>
+            <span>−5с</span>
+          </button>
+          <button type="button" class="btn btn-accent btn-play" data-key="play_pause" aria-label="Пауза или воспроизведение">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 14 12 6 20 6 4"></polygon><line x1="17" y1="5" x2="17" y2="19"></line><line x1="21" y1="5" x2="21" y2="19"></line></svg>
+            <span>Пауза / Плей</span>
+          </button>
+          <button type="button" class="btn btn-surface" data-key="right" aria-label="Вперёд 5 секунд">
+            <span>+5с</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 19 22 12 13 5 13 19"></polygon><polygon points="2 19 11 12 2 5 2 19"></polygon></svg>
+          </button>
+        </div>
+        <div class="media-secondary">
+          <button type="button" class="btn btn-subtle" data-key="prev">Пред.</button>
+          <button type="button" class="btn btn-subtle" data-key="f" aria-label="Полный экран (F)">Экран</button>
+          <button type="button" class="btn btn-subtle" data-key="escape">Esc</button>
+          <button type="button" class="btn btn-subtle" data-key="next">След.</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Питание и таймер</h2>
+        </div>
+        <div class="power-grid">
+          <button type="button" class="btn btn-surface" data-power="display_off">
+            <span>Потушить экран</span>
+          </button>
+          <button type="button" class="btn btn-warn" data-power-confirm="sleep" data-confirm-title="Перевести ПК в сон?" data-confirm-desc="Экран погаснет, компьютер перейдёт в спящий режим." data-confirm-btn="Усыпить">
+            <span>Сон</span>
+          </button>
+          <button type="button" class="btn btn-warn" data-power-confirm="restart" data-confirm-title="Перезагрузить ПК?" data-confirm-desc="Несохранённые данные в открытых программах могут потеряться." data-confirm-btn="Перезагрузить">
+            <span>Перезапуск</span>
+          </button>
+          <button type="button" class="btn btn-danger" data-power-confirm="shutdown" data-confirm-title="Выключить компьютер?" data-confirm-desc="Компьютер полностью выключится и закроет все программы." data-confirm-btn="Выключить">
+            <span>Выкл ПК</span>
+          </button>
+        </div>
+
+        <div class="timer-block">
+          <div class="timer-top">
+            <span class="timer-caption">Таймер сна</span>
+            <div class="segmented" role="group" aria-label="Действие таймера">
+              <button type="button" class="seg-btn is-active" data-timer-mode="sleep" aria-pressed="true">Сон</button>
+              <button type="button" class="seg-btn" data-timer-mode="shutdown" aria-pressed="false">Выкл</button>
+            </div>
+          </div>
+          <div id="timerActiveBanner" class="timer-banner" hidden>
+            <span id="timerCountdownText">Таймер активен</span>
+            <button id="cancelTimerBtn" type="button" class="btn btn-subtle btn-compact">Отменить</button>
+          </div>
+          <div class="timer-pills">
+            <button type="button" class="btn btn-subtle" data-timer-mins="15">15 мин</button>
+            <button type="button" class="btn btn-subtle" data-timer-mins="30">30 мин</button>
+            <button type="button" class="btn btn-subtle" data-timer-mins="60">60 мин</button>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section id="panel-input" class="tab-panel" role="tabpanel" aria-labelledby="tab-input" hidden>
+      <article class="card card-touchpad">
+        <div class="card-head">
+          <h2>Тачпад</h2>
+          <span class="muted-small">1 палец — курсор · 2 — скролл / ПКМ</span>
+        </div>
+        <div id="touchpad" class="touchpad-surface" tabindex="0" aria-label="Сенсорная панель управления курсором">
+          <span class="touchpad-watermark" aria-hidden="true">Води пальцем здесь</span>
+        </div>
+        <div class="mouse-buttons">
+          <button type="button" class="btn btn-surface" data-click="left">ЛКМ</button>
+          <button type="button" class="btn btn-surface" data-click="right">ПКМ</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Клавиатура</h2>
+        </div>
+        <div class="text-compose">
+          <textarea id="textInput" rows="2" placeholder="Напиши текст или вставь ссылку (http...)..." aria-label="Текст для отправки на ПК"></textarea>
+          <div class="text-actions">
+            <button id="typeTextBtn" type="button" class="btn btn-accent">Напечатать</button>
+            <button id="clipboardBtn" type="button" class="btn btn-surface">В буфер</button>
+            <button id="openUrlBtn" type="button" class="btn btn-subtle" disabled>Ссылка</button>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Быстрые клавиши</h2>
+        </div>
+        <div class="keys-grid">
+          <button type="button" class="btn btn-subtle" data-key="enter">Enter</button>
+          <button type="button" class="btn btn-subtle" data-key="backspace">Backspace</button>
+          <button type="button" class="btn btn-subtle" data-key="space">Space</button>
+          <button type="button" class="btn btn-subtle" data-key="escape">Esc</button>
+          <button type="button" class="btn btn-subtle" data-key="tab">Tab</button>
+          <button type="button" class="btn btn-subtle" data-key="alt_tab">Alt+Tab</button>
+        </div>
+        <div class="dpad" aria-label="Стрелки управления">
+          <button type="button" class="btn btn-surface dpad-up" data-key="up" aria-label="Стрелка вверх">↑</button>
+          <button type="button" class="btn btn-surface dpad-left" data-key="left" aria-label="Стрелка влево">←</button>
+          <button type="button" class="btn btn-surface dpad-down" data-key="down" aria-label="Стрелка вниз">↓</button>
+          <button type="button" class="btn btn-surface dpad-right" data-key="right" aria-label="Стрелка вправо">→</button>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <nav class="bottom-nav" role="tablist" aria-label="Разделы пульта">
+    <button id="tab-remote" type="button" class="nav-tab is-active" role="tab" aria-selected="true" aria-controls="panel-remote" data-tab="remote">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="6" y="2" width="12" height="20" rx="3"></rect>
+        <circle cx="12" cy="8" r="1.5"></circle>
+        <line x1="9" y1="14" x2="15" y2="14"></line>
+        <line x1="9" y1="17" x2="15" y2="17"></line>
+      </svg>
+      <span>Пульт</span>
+    </button>
+    <button id="tab-input" type="button" class="nav-tab" role="tab" aria-selected="false" aria-controls="panel-input" data-tab="input">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+        <line x1="6" y1="10" x2="6.01" y2="10"></line>
+        <line x1="10" y1="10" x2="10.01" y2="10"></line>
+        <line x1="14" y1="10" x2="14.01" y2="10"></line>
+        <line x1="18" y1="10" x2="18.01" y2="10"></line>
+        <line x1="7" y1="15" x2="17" y2="15"></line>
+      </svg>
+      <span>Мышь и Клава</span>
+    </button>
+  </nav>
+
+  <dialog id="confirmDialog" closedby="any" aria-labelledby="confirmTitle">
+    <form method="dialog" class="dialog-sheet">
+      <h2 id="confirmTitle">Подтвердите действие</h2>
+      <p id="confirmDesc" class="dialog-desc"></p>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn btn-surface" autofocus>Отмена</button>
+        <button id="confirmOkBtn" type="submit" value="confirm" class="btn btn-danger">Подтвердить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

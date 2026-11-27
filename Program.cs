@@ -1,8 +1,8 @@
 using System;
 using System.Drawing;
-using System.Reflection;
 using System.Threading;
 using System.Windows;
+using LuminaControl.Remote;
 using Microsoft.Win32;
 
 namespace LuminaControl;
@@ -12,6 +12,7 @@ public static class Program
     private static Mutex? _instanceMutex;
     private static System.Windows.Forms.NotifyIcon? _notifyIcon;
     private static MainWindow? _mainWindow;
+    private static RemoteManager? _remoteManager;
     private static Icon? _trayIcon;
 
     [STAThread]
@@ -82,8 +83,9 @@ public static class Program
                 }
             }
 
-            // 4. Create Main Window
-            _mainWindow = new MainWindow(startWithWindows, SetStartupSetting);
+            // 4. Start Remote Manager & Create Main Window
+            _remoteManager = new RemoteManager();
+            _mainWindow = new MainWindow(startWithWindows, SetStartupSetting, _remoteManager);
             if (!startMinimized)
             {
                 _mainWindow.Show();
@@ -96,6 +98,7 @@ public static class Program
             app.Run();
 
             // 7. Cleanup on Exit
+            _remoteManager?.Dispose();
             if (_notifyIcon != null)
             {
                 _notifyIcon.Visible = false;
@@ -150,10 +153,15 @@ public static class Program
         var openItem = new System.Windows.Forms.ToolStripMenuItem("Открыть LuminaControl");
         openItem.Click += (s, e) => RestoreWindow();
         openItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
+
+        var remoteItem = new System.Windows.Forms.ToolStripMenuItem("Пульт с телефона (QR)");
+        remoteItem.Click += (s, e) => Application.Current?.Dispatcher?.Invoke(() => _mainWindow?.OpenQrWindow());
+        remoteItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
         
         var exitItem = new System.Windows.Forms.ToolStripMenuItem("Выход");
         exitItem.Click += (s, e) =>
         {
+            _remoteManager?.Dispose();
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _trayIcon?.Dispose();
@@ -166,6 +174,7 @@ public static class Program
         exitItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
 
         contextMenu.Items.Add(openItem);
+        contextMenu.Items.Add(remoteItem);
         contextMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator()); // Separator
         contextMenu.Items.Add(exitItem);
 
@@ -288,9 +297,7 @@ public static class Program
             {
                 if (enable)
                 {
-                    string path = Assembly.GetExecutingAssembly().Location;
-                    // In modern .NET Core, Assembly.GetExecutingAssembly().Location might return dll path, 
-                    // so we use AppContext.BaseDirectory or Process path instead!
+                    // AppContext.BaseDirectory / ProcessPath avoids IL3000 empty string in single-file apps
                     string exePath = Environment.ProcessPath ?? AppDomain.CurrentDomain.BaseDirectory + "LuminaControl.exe";
                     key.SetValue("LuminaControl", $"\"{exePath}\" --minimized");
                     Logger.Log($"Auto-startup enabled for path: {exePath} --minimized");
