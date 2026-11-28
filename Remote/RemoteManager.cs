@@ -12,7 +12,12 @@ public sealed class RemoteManager : IDisposable
     private List<MonitorStateDto> _monitorSnapshots = [];
     private bool _linked;
     private Timer? _netRefreshTimer;
+    private Timer? _topologyRefreshTimer;
+    private int _topologyMismatchRetries;
     private bool _disposed;
+
+    private const int MaxTopologyMismatchRetries = 3;
+    private static readonly int[] MismatchRetryDelaysMs = [2000, 3500, 5000];
 
     public RemoteConfig Config { get; }
     public AudioController Audio { get; }
@@ -50,14 +55,34 @@ public sealed class RemoteManager : IDisposable
 
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
 
     public void UpdateMonitorsSnapshot(IReadOnlyList<MonitorStateDto> monitors, bool linked, bool broadcastToPhones)
     {
+        int attachedScreens = DisplayTopologyController.GetDisplayModeState().ScreenCount;
+        int retryDelayToSchedule = -1;
+
         lock (_snapshotLock)
         {
             _monitorSnapshots = [.. monitors];
             _linked = linked;
+
+            if (monitors.Count >= attachedScreens)
+            {
+                _topologyMismatchRetries = 0;
+            }
+            else if (!_disposed && _topologyMismatchRetries < MaxTopologyMismatchRetries)
+            {
+                retryDelayToSchedule = MismatchRetryDelaysMs[_topologyMismatchRetries];
+                _topologyMismatchRetries++;
+                Logger.Log($"RemoteManager: {attachedScreens} screen(s) attached but {monitors.Count} discovered; scheduling retry {_topologyMismatchRetries}/{MaxTopologyMismatchRetries} in {retryDelayToSchedule}ms.");
+            }
+        }
+
+        if (retryDelayToSchedule > 0)
+        {
+            ScheduleTopologyRefresh(retryDelayToSchedule, overwriteExisting: false);
         }
 
         if (broadcastToPhones)
@@ -110,9 +135,44 @@ public sealed class RemoteManager : IDisposable
     {
         if (e.Mode == PowerModes.Resume)
         {
-            Logger.Log("RemoteManager: system resumed from sleep, verifying server...");
+            Logger.Log("RemoteManager: system resumed from sleep, verifying server and monitors...");
             DisplayGamma.ReapplyAll();
+            Interlocked.Exchange(ref _topologyMismatchRetries, 0);
             ScheduleRecoveryRefresh(1200);
+            ScheduleTopologyRefresh(1800, overwriteExisting: true);
+        }
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Logger.Log("RemoteManager: display settings changed, scheduling monitor refresh...");
+        lock (_snapshotLock)
+        {
+            _topologyMismatchRetries = 0;
+        }
+        ScheduleTopologyRefresh(800, overwriteExisting: true);
+    }
+
+    private void ScheduleTopologyRefresh(int delayMs, bool overwriteExisting)
+    {
+        lock (_snapshotLock)
+        {
+            if (_disposed) return;
+            if (!overwriteExisting && _topologyRefreshTimer != null) return;
+
+            _topologyRefreshTimer?.Dispose();
+            _topologyRefreshTimer = new Timer(_ =>
+            {
+                lock (_snapshotLock)
+                {
+                    if (_disposed) return;
+                    _topologyRefreshTimer?.Dispose();
+                    _topologyRefreshTimer = null;
+                }
+                DisplayGamma.ReapplyAll();
+                OnRefreshMonitorsRequested?.Invoke();
+                StateUpdated?.Invoke();
+            }, null, delayMs, Timeout.Infinite);
         }
     }
 
@@ -154,10 +214,16 @@ public sealed class RemoteManager : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_snapshotLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _topologyRefreshTimer?.Dispose();
+            _topologyRefreshTimer = null;
+        }
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _netRefreshTimer?.Dispose();
         Server.Dispose();
         Power.Dispose();

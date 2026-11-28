@@ -31,6 +31,7 @@ public class MainWindow : Window
     private bool _isUpdatingLinked;
     private bool _isUpdatingFromRemote;
     private bool _isUpdatingStartup;
+    private int _refreshGeneration;
     private readonly Func<bool, (bool Ok, string? ErrorMessage)> _onStartupChanged;
 
     public bool AllowClose { get; set; }
@@ -330,15 +331,18 @@ public class MainWindow : Window
 
     private async void RefreshMonitors()
     {
+        int generation = ++_refreshGeneration;
         _refreshBtn.IsEnabled = false;
         _statusText.Text = "Сканирование дисплеев...";
-        _monitorContainer.Children.Clear();
-        _controlGroups.Clear();
 
         var discovered = await Task.Run(MonitorManager.DiscoverMonitors);
 
         Dispatcher.Invoke(() =>
         {
+            if (generation != _refreshGeneration) return;
+
+            _monitorContainer.Children.Clear();
+            _controlGroups.Clear();
             _monitors = discovered;
             if (_monitors.Count == 0)
             {
@@ -445,6 +449,7 @@ public class MainWindow : Window
                 int effective = swDim > 0 ? -swDim : hwBrightness;
                 Dispatcher.Invoke(() =>
                 {
+                    if (!_controlGroups.Contains(controlGroup)) return;
                     _isUpdatingLinked = true;
                     _isUpdatingFromRemote = true;
                     slider.Value = effective;

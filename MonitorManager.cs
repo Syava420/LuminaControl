@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace LuminaControl;
 
@@ -77,29 +79,42 @@ public class InternalMonitor(string id, string name, string deviceName = @"\\.\D
     }
 }
 
-public class ExternalMonitor(string id, string name, int index, string deviceName = @"\\.\DISPLAY2") : IMonitor
+public class ExternalMonitor(string id, string name, int index, string deviceName = @"\\.\DISPLAY2", int initialBrightness = 50, int subIndex = 0) : IMonitor
 {
     public string Id { get; } = id;
     public string Name { get; } = name;
     public string DeviceName { get; } = deviceName;
     public bool IsInternal => false;
     private readonly int _index = index;
+    private readonly int _subIndex = subIndex;
+    private int _lastKnownBrightness = Math.Clamp(initialBrightness, 0, 100);
 
     public int GetBrightness()
     {
         Logger.Log($"ExternalMonitor({Name}): GetBrightness start");
-        int currentBrightness = 50;
-        MonitorApiHelper.OperateOnPhysicalMonitor(_index, (hPhys) =>
+        int currentBrightness = _lastKnownBrightness;
+        MonitorApiHelper.OperateOnPhysicalMonitor(DeviceName, _subIndex, _index, (hPhys) =>
         {
             Logger.Log($"ExternalMonitor({Name}): calling GetMonitorBrightness API...");
             if (MonitorApiHelper.GetMonitorBrightness(hPhys, out _, out var cur, out _))
             {
                 currentBrightness = (int)cur;
+                _lastKnownBrightness = currentBrightness;
                 Logger.Log($"ExternalMonitor({Name}): GetMonitorBrightness API success, val = {cur}");
             }
             else
             {
-                Logger.Log($"ExternalMonitor({Name}): GetMonitorBrightness API FAILED");
+                Thread.Sleep(40);
+                if (MonitorApiHelper.GetMonitorBrightness(hPhys, out _, out var retryCur, out _))
+                {
+                    currentBrightness = (int)retryCur;
+                    _lastKnownBrightness = currentBrightness;
+                    Logger.Log($"ExternalMonitor({Name}): GetMonitorBrightness API retry success, val = {retryCur}");
+                }
+                else
+                {
+                    Logger.Log($"ExternalMonitor({Name}): GetMonitorBrightness API FAILED (err=0x{Marshal.GetLastWin32Error():X8})");
+                }
             }
         });
         return currentBrightness;
@@ -108,11 +123,17 @@ public class ExternalMonitor(string id, string name, int index, string deviceNam
     public void SetBrightness(int brightness)
     {
         brightness = Math.Clamp(brightness, 0, 100);
+        _lastKnownBrightness = brightness;
         Logger.Log($"ExternalMonitor({Name}): SetBrightness to {brightness} start");
-        MonitorApiHelper.OperateOnPhysicalMonitor(_index, (hPhys) =>
+        MonitorApiHelper.OperateOnPhysicalMonitor(DeviceName, _subIndex, _index, (hPhys) =>
         {
             Logger.Log($"ExternalMonitor({Name}): calling SetMonitorBrightness API for value {brightness}...");
             bool success = MonitorApiHelper.SetMonitorBrightness(hPhys, (uint)brightness);
+            if (!success)
+            {
+                Thread.Sleep(40);
+                success = MonitorApiHelper.SetMonitorBrightness(hPhys, (uint)brightness);
+            }
             Logger.Log($"ExternalMonitor({Name}): SetMonitorBrightness API returned, success = {success}");
         });
     }
@@ -191,7 +212,18 @@ internal static class MonitorApiHelper
 
     public delegate void PhysicalMonitorAction(IntPtr hPhysicalMonitor);
 
-    public static void OperateOnPhysicalMonitor(int targetIndex, PhysicalMonitorAction action)
+    public static void OperateOnPhysicalMonitor(string? deviceName, int targetSubIndex, int targetIndex, PhysicalMonitorAction action)
+    {
+        if (!string.IsNullOrEmpty(deviceName) &&
+            OperateOnMatchingPhysicalMonitor((dev, sub, _) => sub == targetSubIndex && string.Equals(dev, deviceName, StringComparison.OrdinalIgnoreCase), action))
+        {
+            return;
+        }
+
+        OperateOnMatchingPhysicalMonitor((_, _, globalIdx) => globalIdx == targetIndex, action);
+    }
+
+    private static bool OperateOnMatchingPhysicalMonitor(Func<string, int, int, bool> isMatch, PhysicalMonitorAction action)
     {
         int currentIndex = 0;
         bool found = false;
@@ -200,6 +232,9 @@ internal static class MonitorApiHelper
         {
             if (found) return true;
 
+            var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+            string gdiDevice = GetMonitorInfo(hMonitor, ref mi) ? mi.szDevice : string.Empty;
+
             if (GetNumberOfPhysicalMonitorsFromHMONITOR(hMonitor, out var numPhysicalMonitors) && numPhysicalMonitors > 0)
             {
                 var physicalMonitors = new PHYSICAL_MONITOR[numPhysicalMonitors];
@@ -207,9 +242,9 @@ internal static class MonitorApiHelper
                 {
                     for (int i = 0; i < numPhysicalMonitors; i++)
                     {
-                        if (currentIndex == targetIndex)
+                        if (!found && isMatch(gdiDevice, i, currentIndex))
                         {
-                            Logger.Log($"MonitorApiHelper: invoking delegate action for physical monitor handle {physicalMonitors[i].hPhysicalMonitor}...");
+                            Logger.Log($"MonitorApiHelper: invoking action for physical monitor '{gdiDevice}' handle {physicalMonitors[i].hPhysicalMonitor}...");
                             action(physicalMonitors[i].hPhysicalMonitor);
                             Logger.Log("MonitorApiHelper: delegate action returned");
                             found = true;
@@ -221,6 +256,8 @@ internal static class MonitorApiHelper
             }
             return true;
         }, IntPtr.Zero);
+
+        return found;
     }
 }
 
@@ -232,6 +269,7 @@ public static class MonitorManager
 
         // 0. Map Windows GDI display names by PnP ID for accurate per-screen gamma control
         var pnpToDisplay = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var verifiedInternalDevices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string fallbackPrimaryDisplay = @"\\.\DISPLAY1";
         try
         {
@@ -268,9 +306,16 @@ public static class MonitorManager
                 var instanceName = mObj["InstanceName"]?.ToString() ?? string.Empty;
                 var friendlyName = "Встроенный экран";
                 string? pnp = Remote.DisplayTopologyController.ExtractPnpSegment(instanceName);
-                string devName = !string.IsNullOrEmpty(pnp) && pnpToDisplay.TryGetValue(pnp, out var mapped)
-                    ? mapped
-                    : fallbackPrimaryDisplay;
+                string devName;
+                if (!string.IsNullOrEmpty(pnp) && pnpToDisplay.TryGetValue(pnp, out var mapped))
+                {
+                    devName = mapped;
+                    verifiedInternalDevices.Add(mapped);
+                }
+                else
+                {
+                    devName = fallbackPrimaryDisplay;
+                }
                 monitors.Add(new InternalMonitor(instanceName, friendlyName, devName));
             }
         }
@@ -279,7 +324,29 @@ public static class MonitorManager
             Logger.Log($"WMI Monitor discovery FAILED: {ex.Message}");
         }
 
-        // 2. Discover external monitors via DXVA2 Physical Monitor API
+        // 2. Discover external monitors via DXVA2 Physical Monitor API (retry briefly if DDC/CI is still waking up)
+        int[] retryDelaysMs = [450, 800];
+        List<IMonitor> externalMonitors = [];
+        for (int attempt = 0; attempt <= retryDelaysMs.Length; attempt++)
+        {
+            externalMonitors = ProbeExternalMonitors(verifiedInternalDevices, out bool pendingExternalProbe);
+            if (!pendingExternalProbe || attempt == retryDelaysMs.Length)
+                break;
+
+            Logger.Log($"MonitorManager: external DDC/CI display not ready yet (attempt {attempt + 1}/{retryDelaysMs.Length + 1}), retrying in {retryDelaysMs[attempt]}ms...");
+            Thread.Sleep(retryDelaysMs[attempt]);
+        }
+
+        monitors.AddRange(externalMonitors);
+        Logger.Log($"MonitorManager: discovered {monitors.Count} monitor(s): {string.Join(", ", monitors.Select(m => $"{m.Name} [{m.DeviceName}]"))}");
+        return monitors;
+    }
+
+    private static List<IMonitor> ProbeExternalMonitors(HashSet<string> verifiedInternalDevices, out bool pendingExternalProbe)
+    {
+        var result = new List<IMonitor>();
+        bool needsRetry = false;
+
         try
         {
             int index = 0;
@@ -302,16 +369,23 @@ public static class MonitorManager
                             {
                                 description = $"Внешний монитор {index + 1}";
                             }
-                            
-                            // Check if monitor actually supports brightness APIs
-                            if (MonitorApiHelper.GetMonitorBrightness(physicalMonitors[i].hPhysicalMonitor, out _, out _, out _))
+
+                            if (MonitorApiHelper.GetMonitorBrightness(physicalMonitors[i].hPhysicalMonitor, out _, out var cur, out _))
                             {
-                                monitors.Add(new ExternalMonitor(
+                                result.Add(new ExternalMonitor(
                                     $"External_{index}_{i}",
                                     description,
                                     index,
-                                    gdiDevice
+                                    gdiDevice,
+                                    (int)cur,
+                                    i
                                 ));
+                            }
+                            else if (!verifiedInternalDevices.Contains(gdiDevice))
+                            {
+                                int err = Marshal.GetLastWin32Error();
+                                Logger.Log($"MonitorManager: DDC/CI probe failed on '{gdiDevice}' ({description}), err=0x{err:X8}");
+                                needsRetry = true;
                             }
                             index++;
                         }
@@ -326,6 +400,7 @@ public static class MonitorManager
             Logger.Log($"DDC/CI Monitor discovery FAILED: {ex.Message}");
         }
 
-        return monitors;
+        pendingExternalProbe = needsRetry;
+        return result;
     }
 }

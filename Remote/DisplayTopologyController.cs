@@ -30,7 +30,8 @@ public static class DisplayTopologyController
 
     public static bool SwitchMode(string mode, Action? onSettled = null)
     {
-        string? arg = mode.ToLowerInvariant() switch
+        string normalized = mode.ToLowerInvariant();
+        string? arg = normalized switch
         {
             "internal" => "/internal",
             "extend" => "/extend",
@@ -41,6 +42,16 @@ public static class DisplayTopologyController
 
         try
         {
+            // Already in requested topology: skip DisplaySwitch.exe so screens don't flicker, just resync monitors
+            if (string.Equals(GetDisplayModeState().Mode, normalized, StringComparison.Ordinal))
+            {
+                if (onSettled != null)
+                {
+                    _ = Task.Run(onSettled);
+                }
+                return true;
+            }
+
             Process.Start(new ProcessStartInfo("DisplaySwitch.exe", arg)
             {
                 CreateNoWindow = true,
