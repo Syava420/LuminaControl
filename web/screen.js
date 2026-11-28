@@ -19,12 +19,19 @@ export function initScreenView({
   const screenInlineWrap = document.getElementById('screenInlineWrap');
   const screenMonitorTabs = document.getElementById('screenMonitorTabs');
   const screenFullMonitors = document.getElementById('screenFullMonitors');
+  const screenHdBtn = document.getElementById('screenHdBtn');
+  const screenFullHdBtn = document.getElementById('screenFullHdBtn');
 
   let isScreenMode = false;
   let touchMode = 'cursor'; // 'cursor' (relative touchpad over screen) | 'tap' (direct coordinate click)
+  let hdEnabled = (() => {
+    try { return localStorage.getItem('lumina_screen_hd') !== 'false'; } catch { return true; }
+  })();
   let isInputTabVisible = false;
   let selectedMonitor = 0;
   let displays = [];
+  let roiSyncTimer = null;
+  let lastSentRoiKey = '';
 
   let longPressTimer = null;
   let pendingClickTimer = null;
@@ -64,9 +71,35 @@ export function initScreenView({
     ).catch(() => {});
   }
 
+  function syncHdUi() {
+    for (const btn of [screenHdBtn, screenFullHdBtn]) {
+      if (!btn) continue;
+      btn.classList.toggle('is-active', hdEnabled);
+      btn.setAttribute('aria-pressed', String(hdEnabled));
+    }
+  }
+
+  function scheduleRoiSync() {
+    if (!shouldStream() || !hdEnabled) return;
+    const roi = viewport.getVisibleRoiNorm();
+    const key = roi ? `${roi.x},${roi.y},${roi.w},${roi.h}` : '';
+    if (key === lastSentRoiKey) return;
+
+    clearTimeout(roiSyncTimer);
+    roiSyncTimer = setTimeout(() => {
+      if (!shouldStream()) return;
+      const latestRoi = hdEnabled ? viewport.getVisibleRoiNorm() : null;
+      const latestKey = latestRoi ? `${latestRoi.x},${latestRoi.y},${latestRoi.w},${latestRoi.h}` : '';
+      if (latestKey !== lastSentRoiKey) {
+        syncStreamState();
+      }
+    }, roi ? 110 : 30);
+  }
+
   const viewport = createScreenViewport({
     haptic,
     onStreamParamChange: () => syncStreamState(),
+    onRoiChange: () => scheduleRoiSync(),
     onQuickMouseClick: (btn) => sendMouseClick(btn),
     onFullscreenClose
   });
@@ -78,19 +111,37 @@ export function initScreenView({
   }
 
   function syncStreamState() {
+    clearTimeout(roiSyncTimer);
     if (!shouldStream()) {
+      lastSentRoiKey = '';
       sendWs({ type: 'screen_stream', enabled: false });
       return;
     }
     ensureAlive();
+    const roi = hdEnabled ? viewport.getVisibleRoiNorm() : null;
+    lastSentRoiKey = roi ? `${roi.x},${roi.y},${roi.w},${roi.h}` : '';
     sendWs({
       type: 'screen_stream',
       enabled: true,
       monitor: selectedMonitor,
-      width: viewport.isFullscreen() ? 1280 : 960,
-      quality: 58
+      width: hdEnabled ? (viewport.isFullscreen() ? 1920 : 1440) : 960,
+      quality: hdEnabled ? 80 : 58,
+      hd: hdEnabled,
+      roi
     });
   }
+
+  function toggleHdMode() {
+    haptic();
+    hdEnabled = !hdEnabled;
+    try { localStorage.setItem('lumina_screen_hd', String(hdEnabled)); } catch {}
+    if (!hdEnabled) viewport.clearRoiOverlay();
+    syncHdUi();
+    syncStreamState();
+  }
+  screenHdBtn?.addEventListener('click', toggleHdMode);
+  screenFullHdBtn?.addEventListener('click', toggleHdMode);
+  syncHdUi();
 
   function setTouchMode(nextMode) {
     touchMode = nextMode === 'tap' ? 'tap' : 'cursor';
@@ -393,9 +444,10 @@ export function initScreenView({
   function handleBinaryFrame(buffer) {
     if (!(buffer instanceof ArrayBuffer) || buffer.byteLength <= 8) return;
     const bytes = new Uint8Array(buffer);
-    if (bytes[0] !== 0x4C || bytes[1] !== 0x53 || bytes[2] !== 0x43 || bytes[3] !== 0x4E) {
-      return;
-    }
+    const isV2 = bytes[0] === 0x4C && bytes[1] === 0x53 && bytes[2] === 0x43 && bytes[3] === 0x32;
+    const isV1 = bytes[0] === 0x4C && bytes[1] === 0x53 && bytes[2] === 0x43 && bytes[3] === 0x4E;
+    if (!isV1 && !isV2) return;
+    if (isV2 && bytes.byteLength <= 16) return;
 
     const frameMonitor = bytes[4];
     const count = bytes[5];
@@ -406,7 +458,22 @@ export function initScreenView({
       return;
     }
 
-    viewport.enqueueJpegSlice(bytes.subarray(8));
+    const mimeType = bytes[7] === 1 ? 'image/png' : 'image/jpeg';
+    if (isV1) {
+      viewport.enqueueFrameSlice(bytes.subarray(8), mimeType, null);
+      return;
+    }
+
+    const view = new DataView(buffer);
+    const ux = view.getUint16(8, true);
+    const uy = view.getUint16(10, true);
+    const uw = view.getUint16(12, true);
+    const uh = view.getUint16(14, true);
+    const isFullFrame = ux === 0 && uy === 0 && uw >= 65530 && uh >= 65530;
+    const crop = isFullFrame
+      ? null
+      : { x: ux / 65535, y: uy / 65535, w: uw / 65535, h: uh / 65535 };
+    viewport.enqueueFrameSlice(bytes.subarray(16), mimeType, crop);
   }
 
   return {

@@ -2,12 +2,13 @@ function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
 }
 
-export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouseClick, onFullscreenClose }) {
+export function createScreenViewport({ haptic, onStreamParamChange, onRoiChange, onQuickMouseClick, onFullscreenClose }) {
   const screenInlineWrap = document.getElementById('screenInlineWrap');
   const screenStage = document.getElementById('screenStage');
   const screenRotator = document.getElementById('screenRotator');
   const screenCanvasWrap = document.getElementById('screenCanvasWrap');
   const screenCanvas = document.getElementById('screenCanvas');
+  const screenRoiCanvas = document.getElementById('screenRoiCanvas');
   const screenBadge = document.getElementById('screenBadge');
   const screenHint = document.getElementById('screenHintOverlay');
   const screenZoomResetBtn = document.getElementById('screenZoomResetBtn');
@@ -24,6 +25,7 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
   const screenCloseBtn = document.getElementById('screenCloseBtn');
 
   const ctx = screenCanvas?.getContext('2d', { alpha: false });
+  const roiCtx = screenRoiCanvas?.getContext('2d', { alpha: false });
 
   let isFullscreen = false;
   let isRotated90 = false;
@@ -41,7 +43,7 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
   let panY = 0;
 
   let decoding = false;
-  let pendingBlob = null;
+  let pendingFrame = null;
   let hasDrawnFrame = false;
   let badgeTimer = null;
   let rippleTimer = null;
@@ -101,6 +103,9 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
     screenCanvasWrap.style.setProperty('--screen-zoom', String(zoom));
 
     const zoomed = zoom > 1.05;
+    if (!zoomed && screenRoiCanvas) {
+      screenRoiCanvas.hidden = true;
+    }
     if (screenZoomResetBtn) {
       screenZoomResetBtn.hidden = !zoomed || isFullscreen;
       screenZoomResetBtn.textContent = `${zoom.toFixed(1)}×`;
@@ -109,6 +114,37 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
       screenFullZoomResetBtn.hidden = !zoomed;
       screenFullZoomResetBtn.textContent = `1× (${zoom.toFixed(1)}×)`;
     }
+    onRoiChange?.();
+  }
+
+  function getVisibleRoiNorm() {
+    if (!hasDrawnFrame || zoom <= 1.2 || fitW <= 0 || fitH <= 0 || effW <= 0 || effH <= 0) {
+      return null;
+    }
+    const visL = clamp((-baseX - panX) / (fitW * zoom), 0, 1);
+    const visT = clamp((-baseY - panY) / (fitH * zoom), 0, 1);
+    const visR = clamp((effW - baseX - panX) / (fitW * zoom), 0, 1);
+    const visB = clamp((effH - baseY - panY) / (fitH * zoom), 0, 1);
+
+    const vw = visR - visL;
+    const vh = visB - visT;
+    if (vw >= 0.88 && vh >= 0.88) return null;
+
+    const padX = vw * 0.12;
+    const padY = vh * 0.12;
+    const quant = (v) => Math.round(v * 50) / 50;
+    const x = quant(clamp(visL - padX, 0, 1));
+    const y = quant(clamp(visT - padY, 0, 1));
+    const right = quant(clamp(visR + padX, 0, 1));
+    const bottom = quant(clamp(visB + padY, 0, 1));
+    const w = Number((right - x).toFixed(4));
+    const h = Number((bottom - y).toFixed(4));
+    if (w <= 0.04 || h <= 0.04 || (w >= 0.96 && h >= 0.96)) return null;
+    return { x, y, w, h };
+  }
+
+  function clearRoiOverlay() {
+    if (screenRoiCanvas) screenRoiCanvas.hidden = true;
   }
 
   function clampPan() {
@@ -241,36 +277,61 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
   }
 
   async function processDecodeQueue() {
-    if (decoding || !pendingBlob || !ctx) return;
+    if (decoding || !pendingFrame || !ctx) return;
     decoding = true;
-    const blob = pendingBlob;
-    pendingBlob = null;
+    const frame = pendingFrame;
+    pendingFrame = null;
     try {
-      const bitmap = await createImageBitmap(blob);
-      if (screenCanvas.width !== bitmap.width || screenCanvas.height !== bitmap.height) {
-        screenCanvas.width = bitmap.width;
-        screenCanvas.height = bitmap.height;
-        imgWidth = bitmap.width;
-        imgHeight = bitmap.height;
-        screenStage?.style.setProperty('--stage-aspect', `${bitmap.width} / ${bitmap.height}`);
-        layoutFit();
-      }
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      if (!hasDrawnFrame) {
-        hasDrawnFrame = true;
-        if (screenHint) screenHint.hidden = true;
+      const bitmap = await createImageBitmap(frame.blob);
+      if (frame.crop) {
+        if (zoom <= 1.15 || !screenRoiCanvas || !roiCtx) {
+          bitmap.close();
+          if (screenRoiCanvas) screenRoiCanvas.hidden = true;
+        } else {
+          if (screenRoiCanvas.width !== bitmap.width || screenRoiCanvas.height !== bitmap.height) {
+            screenRoiCanvas.width = bitmap.width;
+            screenRoiCanvas.height = bitmap.height;
+          }
+          roiCtx.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          screenRoiCanvas.style.left = `${(frame.crop.x * 100).toFixed(3)}%`;
+          screenRoiCanvas.style.top = `${(frame.crop.y * 100).toFixed(3)}%`;
+          screenRoiCanvas.style.width = `${(frame.crop.w * 100).toFixed(3)}%`;
+          screenRoiCanvas.style.height = `${(frame.crop.h * 100).toFixed(3)}%`;
+          screenRoiCanvas.hidden = false;
+        }
+      } else {
+        if (screenCanvas.width !== bitmap.width || screenCanvas.height !== bitmap.height) {
+          screenCanvas.width = bitmap.width;
+          screenCanvas.height = bitmap.height;
+          imgWidth = bitmap.width;
+          imgHeight = bitmap.height;
+          screenStage?.style.setProperty('--stage-aspect', `${bitmap.width} / ${bitmap.height}`);
+          layoutFit();
+        }
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        if (zoom <= 1.15 && screenRoiCanvas) {
+          screenRoiCanvas.hidden = true;
+        }
+        if (!hasDrawnFrame) {
+          hasDrawnFrame = true;
+          if (screenHint) screenHint.hidden = true;
+        }
       }
     } catch {
       // Skip malformed/aborted intermediate frames
     } finally {
       decoding = false;
-      if (pendingBlob) processDecodeQueue();
+      if (pendingFrame) processDecodeQueue();
     }
   }
 
-  function enqueueJpegSlice(jpegBytes) {
-    pendingBlob = new Blob([jpegBytes], { type: 'image/jpeg' });
+  function enqueueFrameSlice(imageBytes, mimeType = 'image/jpeg', crop = null) {
+    pendingFrame = {
+      blob: new Blob([imageBytes], { type: mimeType }),
+      crop
+    };
     processDecodeQueue();
   }
 
@@ -359,6 +420,8 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
   return {
     screenStage,
     getZoom: () => zoom,
+    getVisibleRoiNorm,
+    clearRoiOverlay,
     isFullscreen: () => isFullscreen,
     layoutFit,
     resetZoom,
@@ -372,6 +435,6 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
     setHint,
     handleScreenError,
     handleFullscreenChange,
-    enqueueJpegSlice
+    enqueueFrameSlice
   };
 }

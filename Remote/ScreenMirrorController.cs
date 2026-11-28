@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -21,16 +22,25 @@ public sealed record ScreenDisplayDto(
     int Height
 );
 
+public readonly record struct ScreenCropNorm(double X, double Y, double W, double H)
+{
+    public bool IsCropped => W > 0.02 && H > 0.02 && (W < 0.985 || H < 0.985 || X > 0.01 || Y > 0.01);
+}
+
 public sealed class ScreenCaptureFrame
 {
     public byte[] Packet { get; init; } = [];
     public byte[] JpegBytes { get; init; } = [];
+    public string ContentType { get; init; } = "image/jpeg";
     public ScreenDisplayDto? Display { get; init; }
     public int DisplayCount { get; init; }
     public bool Unchanged { get; init; }
     public string? Error { get; init; }
 }
 
+/// <summary>
+/// Захватывает экран ПК (полный кадр или 1:1 фрагмент при зуме) в JPEG (в движении) или PNG без потерь (в покое).
+/// </summary>
 public static class ScreenMirrorController
 {
     private static readonly IntPtr DpiAwarenessPerMonitorV2 = new(-4);
@@ -39,6 +49,7 @@ public static class ScreenMirrorController
     private const uint MonitorInfoPrimary = 1;
     private const int StretchHalftone = 4;
     private const uint SrcCopy = 0x00CC0020;
+    private const int MaxLosslessPngBytes = 1_800_000;
 
     private static readonly Lazy<ImageCodecInfo?> JpegCodec = new(() =>
         ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid));
@@ -120,7 +131,9 @@ public static class ScreenMirrorController
         int maxWidth,
         int quality,
         ref ulong lastSignature,
-        bool forceEncode = false)
+        bool forceEncode = false,
+        ScreenCropNorm? crop = null,
+        bool preferLossless = false)
     {
         IntPtr prevDpi = EnterPerMonitorV2();
         try
@@ -133,11 +146,14 @@ public static class ScreenMirrorController
 
             int idx = Math.Clamp(monitorIndex, 0, displays.Count - 1);
             var display = displays[idx];
-            int safeMaxWidth = Math.Clamp(maxWidth, 480, 1600);
-            long safeQuality = Math.Clamp(quality, 30, 88);
+            int safeMaxWidth = Math.Clamp(maxWidth, 480, 2560);
+            long safeQuality = Math.Clamp(quality, 30, 96);
 
-            int outW = Math.Min(display.Width, safeMaxWidth);
-            int outH = Math.Max(1, (int)Math.Round(display.Height * (outW / (double)display.Width)));
+            ResolveSourceRegion(display, crop, out int srcLeft, out int srcTop, out int srcW, out int srcH,
+                out double normX, out double normY, out double normW, out double normH);
+
+            int outW = Math.Min(srcW, safeMaxWidth);
+            int outH = Math.Max(1, (int)Math.Round(srcH * (outW / (double)srcW)));
 
             lock (BufferSync)
             {
@@ -164,16 +180,25 @@ public static class ScreenMirrorController
                     try
                     {
                         destDc = g.GetHdc();
-                        SetStretchBltMode(destDc, StretchHalftone);
-                        SetBrushOrgEx(destDc, 0, 0, IntPtr.Zero);
-
-                        if (!StretchBlt(
-                                destDc, 0, 0, outW, outH,
-                                screenDc, display.Left, display.Top, display.Width, display.Height,
-                                SrcCopy))
+                        if (outW == srcW && outH == srcH)
                         {
-                            int err = Marshal.GetLastWin32Error();
-                            throw new Win32Exception(err);
+                            // Exact 1:1 native pixel copy avoids any GDI scaling softness.
+                            if (!BitBlt(destDc, 0, 0, outW, outH, screenDc, srcLeft, srcTop, SrcCopy))
+                            {
+                                throw new Win32Exception(Marshal.GetLastWin32Error());
+                            }
+                        }
+                        else
+                        {
+                            SetStretchBltMode(destDc, StretchHalftone);
+                            SetBrushOrgEx(destDc, 0, 0, IntPtr.Zero);
+                            if (!StretchBlt(
+                                    destDc, 0, 0, outW, outH,
+                                    screenDc, srcLeft, srcTop, srcW, srcH,
+                                    SrcCopy))
+                            {
+                                throw new Win32Exception(Marshal.GetLastWin32Error());
+                            }
                         }
                     }
                     finally
@@ -187,14 +212,14 @@ public static class ScreenMirrorController
 
                     cursorVisible = TryGetCursorPosition(out int curX, out int curY);
                     cursorOnScreen = cursorVisible &&
-                        curX >= display.Left && curX < display.Left + display.Width &&
-                        curY >= display.Top && curY < display.Top + display.Height;
+                        curX >= srcLeft && curX < srcLeft + srcW &&
+                        curY >= srcTop && curY < srcTop + srcH;
 
                     mappedCursorX = cursorOnScreen
-                        ? (float)((curX - display.Left) * (outW / (double)display.Width))
+                        ? (float)((curX - srcLeft) * (outW / (double)srcW))
                         : -100f;
                     mappedCursorY = cursorOnScreen
-                        ? (float)((curY - display.Top) * (outH / (double)display.Height))
+                        ? (float)((curY - srcTop) * (outH / (double)srcH))
                         : -100f;
 
                     if (cursorOnScreen)
@@ -204,7 +229,10 @@ public static class ScreenMirrorController
                     }
                 }
 
-                ulong signature = ComputeBitmapSignature(_reusableBitmap, cursorOnScreen, (int)mappedCursorX, (int)mappedCursorY);
+                ulong signature = ComputeBitmapSignature(
+                    _reusableBitmap, srcLeft, srcTop, srcW, srcH,
+                    cursorOnScreen, (int)mappedCursorX, (int)mappedCursorY);
+
                 if (!forceEncode && signature == lastSignature)
                 {
                     return new ScreenCaptureFrame
@@ -222,33 +250,23 @@ public static class ScreenMirrorController
                     return new ScreenCaptureFrame { Error = "JPEG encoder unavailable." };
                 }
 
-                _reusableStream ??= new MemoryStream(64 * 1024);
-                _reusableStream.Position = 0;
-                _reusableStream.SetLength(0);
+                _reusableStream ??= new MemoryStream(128 * 1024);
+                byte formatFlag = EncodeFrameBitmap(_reusableBitmap, _reusableStream, codec, safeQuality, preferLossless);
 
-                using var ep = new EncoderParameters(1);
-                ep.Param[0] = new EncoderParameter(Encoder.Quality, safeQuality);
-                _reusableBitmap.Save(_reusableStream, codec, ep);
+                int imageLen = (int)_reusableStream.Length;
+                byte[] imageBytes = new byte[imageLen];
+                Buffer.BlockCopy(_reusableStream.GetBuffer(), 0, imageBytes, 0, imageLen);
 
-                int jpegLen = (int)_reusableStream.Length;
-                byte[] jpeg = new byte[jpegLen];
-                Buffer.BlockCopy(_reusableStream.GetBuffer(), 0, jpeg, 0, jpegLen);
-
-                byte[] packet = new byte[8 + jpegLen];
-                packet[0] = (byte)'L';
-                packet[1] = (byte)'S';
-                packet[2] = (byte)'C';
-                packet[3] = (byte)'N';
-                packet[4] = (byte)Math.Clamp(display.Index, 0, 255);
-                packet[5] = (byte)Math.Clamp(displays.Count, 1, 255);
-                packet[6] = (byte)(cursorOnScreen ? 1 : 0);
-                packet[7] = 0;
-                Buffer.BlockCopy(jpeg, 0, packet, 8, jpegLen);
+                byte[] packet = BuildPacketHeader(
+                    display.Index, displays.Count, cursorOnScreen, formatFlag,
+                    normX, normY, normW, normH, imageLen);
+                Buffer.BlockCopy(imageBytes, 0, packet, 16, imageLen);
 
                 return new ScreenCaptureFrame
                 {
                     Packet = packet,
-                    JpegBytes = jpeg,
+                    JpegBytes = imageBytes,
+                    ContentType = formatFlag == 1 ? "image/png" : "image/jpeg",
                     Display = display,
                     DisplayCount = displays.Count
                 };
@@ -272,9 +290,89 @@ public static class ScreenMirrorController
         }
     }
 
+    private static byte EncodeFrameBitmap(Bitmap bmp, MemoryStream stream, ImageCodecInfo jpegCodec, long quality, bool preferLossless)
+    {
+        if (preferLossless)
+        {
+            stream.Position = 0;
+            stream.SetLength(0);
+            bmp.Save(stream, ImageFormat.Png);
+            if (stream.Length > 0 && stream.Length <= MaxLosslessPngBytes)
+            {
+                return 1;
+            }
+        }
+
+        long jpegQuality = preferLossless ? Math.Max(quality, 92) : quality;
+        stream.Position = 0;
+        stream.SetLength(0);
+        using var ep = new EncoderParameters(1);
+        ep.Param[0] = new EncoderParameter(Encoder.Quality, jpegQuality);
+        bmp.Save(stream, jpegCodec, ep);
+        return 0;
+    }
+
+    private static byte[] BuildPacketHeader(
+        int displayIndex, int displayCount, bool cursorOnScreen, byte formatFlag,
+        double normX, double normY, double normW, double normH, int payloadLength)
+    {
+        byte[] packet = new byte[16 + payloadLength];
+        packet[0] = (byte)'L';
+        packet[1] = (byte)'S';
+        packet[2] = (byte)'C';
+        packet[3] = (byte)'2';
+        packet[4] = (byte)Math.Clamp(displayIndex, 0, 255);
+        packet[5] = (byte)Math.Clamp(displayCount, 1, 255);
+        packet[6] = (byte)(cursorOnScreen ? 1 : 0);
+        packet[7] = formatFlag;
+
+        ushort ux = (ushort)Math.Clamp((int)Math.Round(normX * 65535.0), 0, 65535);
+        ushort uy = (ushort)Math.Clamp((int)Math.Round(normY * 65535.0), 0, 65535);
+        ushort uw = (ushort)Math.Clamp((int)Math.Round(normW * 65535.0), 1, 65535);
+        ushort uh = (ushort)Math.Clamp((int)Math.Round(normH * 65535.0), 1, 65535);
+
+        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(8, 2), ux);
+        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(10, 2), uy);
+        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(12, 2), uw);
+        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(14, 2), uh);
+        return packet;
+    }
+
+    private static void ResolveSourceRegion(
+        ScreenDisplayDto display,
+        ScreenCropNorm? crop,
+        out int srcLeft, out int srcTop, out int srcW, out int srcH,
+        out double normX, out double normY, out double normW, out double normH)
+    {
+        if (crop is { IsCropped: true } c)
+        {
+            srcW = Math.Clamp((int)Math.Round(c.W * display.Width), Math.Min(240, display.Width), display.Width);
+            srcH = Math.Clamp((int)Math.Round(c.H * display.Height), Math.Min(180, display.Height), display.Height);
+            int relX = Math.Clamp((int)Math.Round(c.X * display.Width), 0, display.Width - srcW);
+            int relY = Math.Clamp((int)Math.Round(c.Y * display.Height), 0, display.Height - srcH);
+
+            srcLeft = display.Left + relX;
+            srcTop = display.Top + relY;
+            normX = relX / (double)display.Width;
+            normY = relY / (double)display.Height;
+            normW = srcW / (double)display.Width;
+            normH = srcH / (double)display.Height;
+            return;
+        }
+
+        srcLeft = display.Left;
+        srcTop = display.Top;
+        srcW = display.Width;
+        srcH = display.Height;
+        normX = 0.0;
+        normY = 0.0;
+        normW = 1.0;
+        normH = 1.0;
+    }
+
     private static List<ScreenDisplayDto> GetOrRefreshDisplays()
     {
-        int currentCount = GetSystemMetrics(80); // SM_CMONITORS
+        int currentCount = GetSystemMetrics(80);
         lock (CacheSync)
         {
             if (_cachedDisplays != null && _cachedDisplays.Count > 0 && _cachedMonitorCount == currentCount)
@@ -357,15 +455,18 @@ public static class ScreenMirrorController
         g.FillPolygon(fillBrush, arrow);
     }
 
-    private static ulong ComputeBitmapSignature(Bitmap bmp, bool cursorVisible, int curX, int curY)
+    private static ulong ComputeBitmapSignature(
+        Bitmap bmp, int srcLeft, int srcTop, int srcW, int srcH,
+        bool cursorVisible, int curX, int curY)
     {
         ulong hash = 14695981039346656037UL;
-        hash ^= cursorVisible ? 1UL : 0UL;
-        hash *= 1099511628211UL;
-        hash ^= (ulong)(uint)(curX & 0xFFFF);
-        hash *= 1099511628211UL;
-        hash ^= (ulong)(uint)(curY & 0xFFFF);
-        hash *= 1099511628211UL;
+        hash ^= (ulong)(uint)srcLeft; hash *= 1099511628211UL;
+        hash ^= (ulong)(uint)srcTop; hash *= 1099511628211UL;
+        hash ^= (ulong)(uint)srcW; hash *= 1099511628211UL;
+        hash ^= (ulong)(uint)srcH; hash *= 1099511628211UL;
+        hash ^= cursorVisible ? 1UL : 0UL; hash *= 1099511628211UL;
+        hash ^= (ulong)(uint)(curX & 0xFFFF); hash *= 1099511628211UL;
+        hash ^= (ulong)(uint)(curY & 0xFFFF); hash *= 1099511628211UL;
 
         var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
         BitmapData data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
@@ -377,12 +478,12 @@ public static class ScreenMirrorController
                 _reusableRowBuf = new byte[byteWidth];
             }
 
-            int stepY = Math.Max(1, bmp.Height / 28);
+            int stepY = Math.Max(1, bmp.Height / 64);
             for (int y = 0; y < bmp.Height; y += stepY)
             {
                 IntPtr rowPtr = IntPtr.Add(data.Scan0, y * data.Stride);
                 Marshal.Copy(rowPtr, _reusableRowBuf, 0, byteWidth);
-                for (int x = 0; x + 2 < byteWidth; x += 69)
+                for (int x = 0; x + 2 < byteWidth; x += 24)
                 {
                     uint pixel = (uint)(_reusableRowBuf[x] | (_reusableRowBuf[x + 1] << 8) | (_reusableRowBuf[x + 2] << 16));
                     hash ^= pixel;
@@ -512,6 +613,11 @@ public static class ScreenMirrorController
 
     [DllImport("gdi32.dll")]
     private static extern bool SetBrushOrgEx(IntPtr hdc, int x, int y, IntPtr lppt);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool BitBlt(
+        IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest,
+        IntPtr hdcSrc, int xSrc, int ySrc, uint rop);
 
     [DllImport("gdi32.dll", SetLastError = true)]
     private static extern bool StretchBlt(

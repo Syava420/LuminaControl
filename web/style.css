@@ -1468,6 +1468,27 @@
     block-size: 100%;
   }
 
+  .screen-canvas-wrap .screen-roi-canvas {
+    position: absolute;
+    pointer-events: none;
+    z-index: 1;
+    image-rendering: auto;
+  }
+
+  .screen-hd-btn {
+    min-block-size: 32px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .screen-hd-btn.is-active,
+  #screenFullHdBtn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: #e0e7ff;
+  }
+
   .screen-zoom-btn {
     z-index: 4;
     color: var(--text);
@@ -1913,6 +1934,12 @@
 
 @media (max-width: 440px) {
   .brand-pc {
+    display: none;
+  }
+}
+
+@media (max-width: 390px) {
+  .screen-touch-bar .timer-caption {
     display: none;
   }
 }

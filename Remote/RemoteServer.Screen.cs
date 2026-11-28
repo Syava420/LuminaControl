@@ -39,8 +39,12 @@ public sealed partial class RemoteServer
         if (string.Equals(req.Path, "/api/screen/frame", StringComparison.Ordinal))
         {
             int monitor = ParseQueryInt(req.Query, "monitor", 0);
-            int width = ParseQueryInt(req.Query, "width", 960);
-            int quality = ParseQueryInt(req.Query, "quality", 62);
+            int width = ParseQueryInt(req.Query, "width", 1440);
+            int quality = ParseQueryInt(req.Query, "quality", 80);
+            bool lossless = string.Equals(
+                req.Query.TryGetValue("format", out string? fmt) ? fmt : null,
+                "png",
+                StringComparison.OrdinalIgnoreCase);
 
             ulong unusedSig = 0;
             ScreenCaptureFrame frame;
@@ -48,7 +52,7 @@ public sealed partial class RemoteServer
             try
             {
                 frame = await Task.Run(
-                    () => ScreenMirrorController.CaptureFrame(monitor, width, quality, ref unusedSig, forceEncode: true),
+                    () => ScreenMirrorController.CaptureFrame(monitor, width, quality, ref unusedSig, forceEncode: true, crop: null, preferLossless: lossless),
                     ct).ConfigureAwait(false);
             }
             finally
@@ -67,7 +71,7 @@ public sealed partial class RemoteServer
                 return true;
             }
 
-            await HttpHelper.WriteResponseAsync(stream, 200, "OK", "image/jpeg", frame.JpegBytes, null, ct).ConfigureAwait(false);
+            await HttpHelper.WriteResponseAsync(stream, 200, "OK", frame.ContentType, frame.JpegBytes, null, ct).ConfigureAwait(false);
             return true;
         }
 
@@ -97,8 +101,10 @@ public sealed partial class RemoteServer
     {
         bool enabled = GetBool(root, "enabled");
         int monitor = GetInt(root, "monitor", 0);
-        int width = GetInt(root, "width", 960);
-        int quality = GetInt(root, "quality", 58);
+        int width = GetInt(root, "width", 1440);
+        int quality = GetInt(root, "quality", 78);
+        bool hd = !root.TryGetProperty("hd", out _) || GetBool(root, "hd");
+        ScreenCropNorm? crop = ParseCropRect(root);
 
         if (!enabled)
         {
@@ -109,7 +115,7 @@ public sealed partial class RemoteServer
         var displays = ScreenMirrorController.GetActiveDisplays();
         _ = client.SendJsonAsync(new { type = "screen_displays", data = displays }, CancellationToken.None);
 
-        CancellationToken? startedToken = client.StartOrUpdateScreenStream(monitor, width, quality, out bool startedNewLoop);
+        CancellationToken? startedToken = client.StartOrUpdateScreenStream(monitor, width, quality, hd, crop, out bool startedNewLoop);
         if (startedNewLoop && startedToken.HasValue)
         {
             CancellationToken loopCt = startedToken.Value;
@@ -121,34 +127,54 @@ public sealed partial class RemoteServer
         }
     }
 
+    private static ScreenCropNorm? ParseCropRect(JsonElement root)
+    {
+        if (!root.TryGetProperty("roi", out var roiEl) || roiEl.ValueKind != JsonValueKind.Object)
+            return null;
+
+        double x = GetDouble(roiEl, "x", 0.0);
+        double y = GetDouble(roiEl, "y", 0.0);
+        double w = GetDouble(roiEl, "w", 1.0);
+        double h = GetDouble(roiEl, "h", 1.0);
+        var crop = new ScreenCropNorm(x, y, w, h);
+        return crop.IsCropped ? crop : null;
+    }
+
     private async Task RunClientScreenLoopAsync(WsClient client, CancellationToken ct)
     {
         ulong lastSig = 0;
         int lastMonitor = -1;
-        long lastForcedAt = 0;
+        bool lastHd = true;
+        ScreenCropNorm? lastCrop = null;
+        long lastMotionAt = Environment.TickCount64;
         long lastErrorSentAt = 0;
+        bool sentSharpStill = false;
         string? lastErrorText = null;
 
         try
         {
             while (!ct.IsCancellationRequested && client.IsOpen)
             {
-                var (monitor, width, quality, forceRequested) = client.ConsumeStreamConfig();
-                if (monitor != lastMonitor)
+                var (monitor, width, quality, hd, crop, forceRequested) = client.ConsumeStreamConfig();
+                if (monitor != lastMonitor || hd != lastHd || !Nullable.Equals(crop, lastCrop))
                 {
                     lastMonitor = monitor;
+                    lastHd = hd;
+                    lastCrop = crop;
                     lastSig = 0;
+                    sentSharpStill = false;
                     forceRequested = true;
                 }
 
                 long now = Environment.TickCount64;
-                bool forceKeyFrame = forceRequested || (now - lastForcedAt >= 2500);
+                int motionWidth = crop is { IsCropped: true } ? Math.Max(width, 1600) : width;
 
                 ScreenCaptureFrame frame;
                 await _captureGate.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
-                    frame = ScreenMirrorController.CaptureFrame(monitor, width, quality, ref lastSig, forceKeyFrame);
+                    frame = ScreenMirrorController.CaptureFrame(
+                        monitor, motionWidth, quality, ref lastSig, forceRequested, crop, preferLossless: false);
                 }
                 finally
                 {
@@ -173,15 +199,38 @@ public sealed partial class RemoteServer
                     await client.SendJsonAsync(new { type = "screen_error", data = new { message = string.Empty } }, ct).ConfigureAwait(false);
                 }
 
-                bool sentFrame = !frame.Unchanged && frame.Packet.Length > 0;
-                if (sentFrame)
+                bool sentMotionFrame = !frame.Unchanged && frame.Packet.Length > 0;
+                if (sentMotionFrame)
                 {
-                    lastForcedAt = now;
+                    lastMotionAt = now;
+                    sentSharpStill = false;
                     await client.SendBinaryAsync(frame.Packet, ct).ConfigureAwait(false);
                 }
+                else if (hd && !sentSharpStill && now - lastMotionAt >= 180)
+                {
+                    // Screen settled: deliver one full-detail PNG (native 1:1 crop or up to 2560px) without updating motion signature.
+                    ulong stillSig = 0;
+                    ScreenCaptureFrame sharpFrame;
+                    await _captureGate.WaitAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        sharpFrame = ScreenMirrorController.CaptureFrame(
+                            monitor, 2560, 94, ref stillSig, forceEncode: true, crop: crop, preferLossless: true);
+                    }
+                    finally
+                    {
+                        _captureGate.Release();
+                    }
 
-                // 28ms (~25-30 FPS) when moving/animating, 115ms when static to save CPU/battery
-                await client.WaitStreamDelayOrNudgeAsync(sentFrame ? 28 : 115, ct).ConfigureAwait(false);
+                    if (string.IsNullOrEmpty(sharpFrame.Error) && sharpFrame.Packet.Length > 0)
+                    {
+                        await client.SendBinaryAsync(sharpFrame.Packet, ct).ConfigureAwait(false);
+                    }
+                    sentSharpStill = true;
+                }
+
+                int nextDelay = sentMotionFrame ? 26 : (hd && !sentSharpStill ? 65 : 130);
+                await client.WaitStreamDelayOrNudgeAsync(nextDelay, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { }
@@ -213,19 +262,24 @@ public sealed partial class RemoteServer
         private CancellationTokenSource? _streamCts;
         private SemaphoreSlim? _streamWakeSignal;
         private int _streamMonitor;
-        private int _streamWidth = 960;
-        private int _streamQuality = 62;
+        private int _streamWidth = 1440;
+        private int _streamQuality = 78;
+        private bool _streamHd = true;
+        private ScreenCropNorm? _streamCrop;
         private bool _streamForceRequested;
 
         public bool IsOpen => !_disposed && socket.State == WebSocketState.Open;
 
-        public CancellationToken? StartOrUpdateScreenStream(int monitor, int width, int quality, out bool startedNewLoop)
+        public CancellationToken? StartOrUpdateScreenStream(
+            int monitor, int width, int quality, bool hd, ScreenCropNorm? crop, out bool startedNewLoop)
         {
             lock (_streamSync)
             {
                 _streamMonitor = Math.Max(0, monitor);
-                _streamWidth = Math.Clamp(width, 480, 1600);
-                _streamQuality = Math.Clamp(quality, 30, 88);
+                _streamWidth = Math.Clamp(width, 480, 2560);
+                _streamQuality = Math.Clamp(quality, 30, 96);
+                _streamHd = hd;
+                _streamCrop = crop;
                 _streamForceRequested = true;
 
                 if (_disposed)
@@ -260,19 +314,20 @@ public sealed partial class RemoteServer
                 sig = _streamWakeSignal;
                 _streamCts = null;
                 _streamWakeSignal = null;
+                _streamCrop = null;
             }
             try { cts?.Cancel(); } catch { }
             try { cts?.Dispose(); } catch { }
             try { sig?.Dispose(); } catch { }
         }
 
-        public (int Monitor, int Width, int Quality, bool ForceRequested) ConsumeStreamConfig()
+        public (int Monitor, int Width, int Quality, bool Hd, ScreenCropNorm? Crop, bool ForceRequested) ConsumeStreamConfig()
         {
             lock (_streamSync)
             {
                 bool force = _streamForceRequested;
                 _streamForceRequested = false;
-                return (_streamMonitor, _streamWidth, _streamQuality, force);
+                return (_streamMonitor, _streamWidth, _streamQuality, _streamHd, _streamCrop, force);
             }
         }
 
