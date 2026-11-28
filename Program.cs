@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using LuminaControl.Remote;
+using LuminaControl.Remote.Rgb;
 
 namespace LuminaControl;
 
@@ -15,6 +16,7 @@ public static class Program
     private static System.Windows.Forms.NotifyIcon? _notifyIcon;
     private static MainWindow? _mainWindow;
     private static RemoteManager? _remoteManager;
+    private static MonitorPowerWatcher? _monitorPowerWatcher;
     private static Icon? _trayIcon;
 
     [STAThread]
@@ -97,13 +99,17 @@ public static class Program
                 _mainWindow.Show();
             }
 
-            // 5. Setup System Tray Icon
+            // 5. Setup System Tray Icon & Monitor Power Watcher on main UI STA loop
             SetupTrayIcon(app);
+            _monitorPowerWatcher = new MonitorPowerWatcher(displayOn =>
+                _remoteManager?.Rgb.HandleSystemDisplayPowerChanged(displayOn));
 
             // 6. Run Application Event Loop
             app.Run();
 
             // 7. Cleanup on Exit
+            _monitorPowerWatcher?.Dispose();
+            _monitorPowerWatcher = null;
             _remoteManager?.Dispose();
             if (_notifyIcon != null)
             {
@@ -184,8 +190,12 @@ public static class Program
 
         contextMenu.Items.Add(openItem);
         contextMenu.Items.Add(remoteItem);
+        if (_remoteManager != null)
+        {
+            RgbTrayMenu.AttachToMenu(contextMenu, _remoteManager.Rgb, OpenRgbEditorWindow);
+        }
+        contextMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         contextMenu.Items.Add(adminItem);
-        contextMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator()); // Separator
         contextMenu.Items.Add(exitItem);
 
         _notifyIcon.ContextMenuStrip = contextMenu;
@@ -280,6 +290,20 @@ public static class Program
         _mainWindow.Focus();
     }
 
+    private static void OpenRgbEditorWindow()
+    {
+        if (_remoteManager == null) return;
+        if (!_remoteManager.Server.IsRunning)
+            _remoteManager.SetEnabled(true);
+
+        int port = _remoteManager.Server.ActualPort > 0
+            ? _remoteManager.Server.ActualPort
+            : _remoteManager.Config.Port;
+        string token = _remoteManager.Config.Token;
+        string url = $"http://127.0.0.1:{port}/rgb?token={Uri.EscapeDataString(token)}";
+        BrowserLauncher.OpenWebUi(url);
+    }
+
     public static bool TryLaunchRestartProcess(bool elevated, out string? errorMessage)
     {
         errorMessage = null;
@@ -323,6 +347,7 @@ public static class Program
     {
         void DoExit()
         {
+            try { _monitorPowerWatcher?.Dispose(); _monitorPowerWatcher = null; } catch { }
             try { _remoteManager?.Dispose(); } catch { }
             try
             {

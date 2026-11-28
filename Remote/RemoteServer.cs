@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using LuminaControl.Remote.Rgb;
 
 namespace LuminaControl.Remote;
 
@@ -25,7 +26,8 @@ public sealed record RemoteStateDto(
     DisplayModeState Display,
     string PowerProfile,
     AxiomBridgeStateDto Axiom,
-    bool IsElevated
+    bool IsElevated,
+    RgbStateDto Rgb
 );
 
 public sealed partial class RemoteServer : IDisposable
@@ -45,16 +47,27 @@ public sealed partial class RemoteServer : IDisposable
             ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
             ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8"),
             ["/display.js"] = ("web.display.js", "application/javascript; charset=utf-8"),
+            ["/rgb.js"] = ("web.rgb.js", "application/javascript; charset=utf-8"),
             ["/screen.js"] = ("web.screen.js", "application/javascript; charset=utf-8"),
             ["/screen-view.js"] = ("web.screen-view.js", "application/javascript; charset=utf-8"),
             ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
             ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
-            ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png")
+            ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png"),
+            ["/rgb/styles.css"] = ("web.rgb.styles.css", "text/css; charset=utf-8"),
+            ["/rgb/keyboard.css"] = ("web.rgb.keyboard.css", "text/css; charset=utf-8"),
+            ["/rgb/js/api.js"] = ("web.rgb.js.api.js", "application/javascript; charset=utf-8"),
+            ["/rgb/js/app.js"] = ("web.rgb.js.app.js", "application/javascript; charset=utf-8"),
+            ["/rgb/js/color-picker.js"] = ("web.rgb.js.color-picker.js", "application/javascript; charset=utf-8"),
+            ["/rgb/js/keyboard-map.js"] = ("web.rgb.js.keyboard-map.js", "application/javascript; charset=utf-8"),
+            ["/rgb/js/keyboard-view.js"] = ("web.rgb.js.keyboard-view.js", "application/javascript; charset=utf-8"),
+            ["/rgb/js/presets-ui.js"] = ("web.rgb.js.presets-ui.js", "application/javascript; charset=utf-8"),
+            ["/rgb/js/toolbar.js"] = ("web.rgb.js.toolbar.js", "application/javascript; charset=utf-8")
         };
 
     private readonly AudioController _audio;
     private readonly PowerController _power;
     private readonly DisplayGammaController _gamma;
+    private readonly RgbController _rgb;
     private readonly Func<IReadOnlyList<MonitorStateDto>> _getMonitors;
     private readonly Func<bool> _getLinked;
     private readonly Action<string, int> _setBrightness;
@@ -81,6 +94,7 @@ public sealed partial class RemoteServer : IDisposable
         AudioController audio,
         PowerController power,
         DisplayGammaController gamma,
+        RgbController rgb,
         Func<IReadOnlyList<MonitorStateDto>> getMonitors,
         Func<bool> getLinked,
         Action<string, int> setBrightness,
@@ -89,6 +103,7 @@ public sealed partial class RemoteServer : IDisposable
         _audio = audio;
         _power = power;
         _gamma = gamma;
+        _rgb = rgb;
         _getMonitors = getMonitors;
         _getLinked = getLinked;
         _setBrightness = setBrightness;
@@ -96,6 +111,7 @@ public sealed partial class RemoteServer : IDisposable
 
         _audio.AudioChanged += state => BroadcastEvent("audio", state);
         _power.TimerChanged += state => BroadcastEvent("timer", state);
+        _rgb.StateChanged += state => BroadcastEvent("rgb", state);
     }
 
     public void UpdateToken(string token)
@@ -301,7 +317,9 @@ public sealed partial class RemoteServer : IDisposable
         if (!HttpHelper.IsTokenValid(_token, req.Token))
         {
             if (string.Equals(req.Path, "/", StringComparison.Ordinal) ||
-                string.Equals(req.Path, "/index.html", StringComparison.Ordinal))
+                string.Equals(req.Path, "/index.html", StringComparison.Ordinal) ||
+                string.Equals(req.Path, "/rgb", StringComparison.Ordinal) ||
+                string.Equals(req.Path, "/rgb/", StringComparison.Ordinal))
             {
                 bool wantsJson = req.Headers.TryGetValue("accept", out var accept) &&
                                  accept.Contains("application/json", StringComparison.OrdinalIgnoreCase);
@@ -334,6 +352,11 @@ public sealed partial class RemoteServer : IDisposable
             return;
         }
 
+        if (await TryHandleRgbPageAsync(stream, req, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
             string.Equals(req.Path, "/manifest.webmanifest", StringComparison.Ordinal))
         {
@@ -354,6 +377,12 @@ public sealed partial class RemoteServer : IDisposable
         {
             var devices = await BuildDevicesSnapshotAsync().ConfigureAwait(false);
             await HttpHelper.WriteJsonAsync(stream, 200, "OK", devices, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            await TryHandleRgbGetAsync(stream, req, ct).ConfigureAwait(false))
+        {
             return;
         }
 
@@ -414,6 +443,7 @@ public sealed partial class RemoteServer : IDisposable
                 {
                     ScreenMirrorController.InvalidateDisplayCache();
                     _gamma.ReapplyAll();
+                    _rgb.HandleDisplayTopologyChanged(DisplayTopologyController.GetDisplayModeState().Mode);
                     _onRefreshMonitors();
                     BroadcastScreenDisplays();
                 });
@@ -572,6 +602,8 @@ public sealed partial class RemoteServer : IDisposable
                 return true;
             }
             default:
+                if (await TryHandleRgbPostAsync(stream, path, root, ct).ConfigureAwait(false))
+                    return true;
                 if (await TryHandleExtensionPostAsync(stream, path, root, ct).ConfigureAwait(false))
                     return true;
                 if (await TryHandleSystemPostAsync(stream, path, root, ct).ConfigureAwait(false))
@@ -754,6 +786,7 @@ public sealed partial class RemoteServer : IDisposable
                     {
                         ScreenMirrorController.InvalidateDisplayCache();
                         _gamma.ReapplyAll();
+                        _rgb.HandleDisplayTopologyChanged(DisplayTopologyController.GetDisplayModeState().Mode);
                         _onRefreshMonitors();
                         BroadcastScreenDisplays();
                     });
@@ -820,6 +853,10 @@ public sealed partial class RemoteServer : IDisposable
 
                 case "axiom_command":
                     _ = HandlePhoneAxiomCommandAsync(sender, root);
+                    break;
+
+                case "rgb":
+                    HandleWsRgbCommand(root);
                     break;
 
                 case "reset_input":
@@ -925,7 +962,8 @@ public sealed partial class RemoteServer : IDisposable
             DisplayTopologyController.GetDisplayModeState(),
             PowerPlanController.GetProfile(),
             _extBridge.GetState(),
-            StartupManager.IsElevated()
+            StartupManager.IsElevated(),
+            _rgb.GetStateSnapshot()
         );
     }
 

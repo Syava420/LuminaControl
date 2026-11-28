@@ -1929,6 +1929,65 @@
   }
 }
 
+.rgb-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rgb-preset-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 36px;
+  padding: 6px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.rgb-preset-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #e0e7ff;
+}
+
+.rgb-preset-dot {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  flex-shrink: 0;
+}
+
+.rgb-editor-link {
+  text-decoration: none;
+  justify-content: center;
+  width: 100%;
+}
+
+#rgbStatusBadge[data-state="on"] {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+#rgbStatusBadge[data-state="warn"] {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+#rgbToggleBtn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #e0e7ff;
+}
+
 @layer utilities {
   [hidden] {
     display: none;

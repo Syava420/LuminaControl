@@ -182,6 +182,18 @@
           </div>
         </div>
       </article>
+
+      <article class="card" id="rgbRemoteCard">
+        <div class="card-head">
+          <div class="head-title-row">
+            <h2>Клавиатура RGB</h2>
+            <span id="rgbStatusBadge" class="chip" data-state="off">Загрузка...</span>
+          </div>
+          <button id="rgbToggleBtn" type="button" class="pill-btn" aria-pressed="false">Выключить</button>
+        </div>
+        <div id="rgbPresetsList" class="rgb-presets-row" role="group" aria-label="Пресеты подсветки"></div>
+        <a id="rgbOpenEditorLink" class="btn btn-surface rgb-editor-link" href="/rgb">Настроить цвета клавиш</a>
+      </article>
     </section>
 
     <section id="panel-input" class="tab-panel" role="tabpanel" aria-labelledby="tab-input" hidden>

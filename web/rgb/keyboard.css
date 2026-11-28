@@ -1,0 +1,220 @@
+@layer components {
+  .chassis {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 16px;
+    background: linear-gradient(180deg, #171c29 0%, #0f121b 100%);
+    border: 1px solid #2c344a;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      0 16px 36px rgba(0, 0, 0, 0.45);
+  }
+
+  .chassis-middle {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) 36px;
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  .zone-bar {
+    --zone-color: #00a8ff;
+    --zone-bright: 85;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-block-size: 28px;
+    padding: 5px 10px;
+    border-radius: 10px;
+    background: color-mix(in oklab, var(--zone-color) calc(var(--zone-bright) * 0.1%), var(--bg-elevated));
+    border: 1px solid color-mix(in oklab, var(--zone-color) calc(12% + var(--zone-bright) * 0.52%), var(--border-subtle));
+    box-shadow: 0 0 calc(var(--zone-bright) * 0.16px) color-mix(in oklab, var(--zone-color) calc(var(--zone-bright) * 0.35%), transparent);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .zone-vent {
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 3px;
+  }
+
+  .vertical-label {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+  }
+
+  .zone-bright-tag {
+    font-size: 10.5px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    color: var(--text-muted);
+    background: rgba(10, 12, 18, 0.55);
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+
+  .zone-vent .zone-bright-tag {
+    font-size: 9.5px;
+    padding: 1px 3px;
+  }
+
+  .zone-swatch {
+    inline-size: 9px;
+    block-size: 9px;
+    border-radius: 50%;
+    background: color-mix(in oklab, var(--zone-color) calc(12% + var(--zone-bright) * 0.88%), #1b202d);
+    box-shadow: 0 0 calc(var(--zone-bright) * 0.09px) var(--zone-color);
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    flex-shrink: 0;
+  }
+
+  .keyboard-shell {
+    padding: 9px;
+    border-radius: 12px;
+    background: #0a0c12;
+    border: 1px solid #22293a;
+    box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.6);
+    overflow-x: auto;
+  }
+
+  .keyboard-grid {
+    display: grid;
+    grid-template-columns: minmax(490px, 15fr) 10px minmax(135px, 4fr);
+    gap: 5px;
+    user-select: none;
+    touch-action: pan-y;
+  }
+
+  .kb-main {
+    grid-column: 1;
+    display: grid;
+    grid-template-columns: repeat(60, minmax(0, 1fr));
+    grid-template-rows: 26px repeat(5, 34px);
+    gap: 4px;
+  }
+
+  .kb-numpad {
+    grid-column: 3;
+    display: grid;
+    grid-template-columns: repeat(16, minmax(0, 1fr));
+    grid-template-rows: 26px repeat(5, 34px);
+    gap: 4px;
+  }
+
+  .kb-f-row {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    display: grid;
+    grid-template-columns: repeat(16, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .key-btn {
+    --key-color: #00a8ff;
+    --key-bright: 85;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 2px;
+    min-inline-size: 20px;
+    min-block-size: 24px;
+    border-radius: 6px;
+    border: 1px solid color-mix(in oklab, var(--key-color) calc(8% + var(--key-bright) * 0.56%), #242b3c);
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--key-color) calc(var(--key-bright) * 0.2%), #1a1f2d) 0%,
+      #121621 100%
+    );
+    box-shadow:
+      inset 0 -2px 0 color-mix(in oklab, var(--key-color) calc(var(--key-bright) * 0.45%), #090b10),
+      0 0 calc(var(--key-bright) * 0.12px) color-mix(in oklab, var(--key-color) calc(var(--key-bright) * 0.34%), transparent);
+    color: var(--text-primary);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .key-btn .sub {
+    font-size: 8px;
+    font-weight: 500;
+    color: var(--text-muted);
+    line-height: 1;
+  }
+
+  .key-btn .main {
+    line-height: 1.1;
+  }
+
+  .stage-hint {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+}
+
+@layer states {
+  @media (prefers-reduced-motion: no-preference) {
+    .zone-bar,
+    .key-btn {
+      transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 110ms ease;
+    }
+  }
+
+  @media (hover: hover) {
+    .zone-bar:hover {
+      background: var(--bg-hover);
+    }
+
+    .key-btn:hover {
+      border-color: #ffffff;
+      transform: translateY(-1px);
+    }
+  }
+
+  [aria-pressed="true"].zone-bar {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 2px var(--accent), 0 0 18px color-mix(in oklab, var(--zone-color) calc(var(--zone-bright) * 0.8%), transparent);
+  }
+
+  .key-btn.is-selected {
+    border-color: #ffffff;
+    box-shadow:
+      0 0 0 2px #ffffff,
+      0 0 14px var(--key-color);
+    z-index: 2;
+  }
+
+  .key-btn.is-overridden::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 3px;
+    inset-inline-end: 3px;
+    inline-size: 4px;
+    block-size: 4px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.85);
+  }
+
+  @media (forced-colors: active) {
+    .zone-bar,
+    .key-btn {
+      border: 1px solid ButtonText;
+    }
+
+    .key-btn.is-selected {
+      outline: 2px solid Highlight;
+    }
+  }
+}

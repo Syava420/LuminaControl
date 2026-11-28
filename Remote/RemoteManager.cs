@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Net.NetworkInformation;
 using System.Threading;
+using System.Threading.Tasks;
+using LuminaControl.Remote.Rgb;
 using Microsoft.Win32;
 
 namespace LuminaControl.Remote;
@@ -23,6 +25,7 @@ public sealed class RemoteManager : IDisposable
     public AudioController Audio { get; }
     public PowerController Power { get; }
     public DisplayGammaController DisplayGamma { get; }
+    public RgbController Rgb { get; }
     public RemoteServer Server { get; }
 
     public Action<string, int>? OnRemoteBrightnessRequested { get; set; }
@@ -36,10 +39,12 @@ public sealed class RemoteManager : IDisposable
         Audio = new AudioController();
         Power = new PowerController();
         DisplayGamma = new DisplayGammaController();
+        Rgb = new RgbController();
         Server = new RemoteServer(
             Audio,
             Power,
             DisplayGamma,
+            Rgb,
             GetMonitorSnapshots,
             GetLinkedSnapshot,
             HandleRemoteBrightness,
@@ -53,6 +58,9 @@ public sealed class RemoteManager : IDisposable
             Server.Start(Config.Port, Config.Token);
         }
 
+        _ = Task.Run(() => Rgb.InitializeStartup(DisplayTopologyController.GetDisplayModeState().Mode));
+
+        PowerController.DisplaysTurningOff += OnDisplaysTurningOff;
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
@@ -131,8 +139,14 @@ public sealed class RemoteManager : IDisposable
         ScheduleRecoveryRefresh(800);
     }
 
+    private void OnDisplaysTurningOff()
+    {
+        Rgb.NotifyMonitorsTurningOff();
+    }
+
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
+        Rgb.HandlePowerModeChanged(e.Mode, () => DisplayTopologyController.GetDisplayModeState().Mode);
         if (e.Mode == PowerModes.Resume)
         {
             Logger.Log("RemoteManager: system resumed from sleep, verifying server and monitors...");
@@ -172,6 +186,7 @@ public sealed class RemoteManager : IDisposable
                     _topologyRefreshTimer = null;
                 }
                 DisplayGamma.ReapplyAll();
+                Rgb.HandleDisplayTopologyChanged(DisplayTopologyController.GetDisplayModeState().Mode);
                 OnRefreshMonitorsRequested?.Invoke();
                 Server.BroadcastScreenDisplays();
                 StateUpdated?.Invoke();
@@ -224,11 +239,13 @@ public sealed class RemoteManager : IDisposable
             _topologyRefreshTimer?.Dispose();
             _topologyRefreshTimer = null;
         }
+        PowerController.DisplaysTurningOff -= OnDisplaysTurningOff;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _netRefreshTimer?.Dispose();
         Server.Dispose();
+        Rgb.Dispose();
         Power.Dispose();
         Audio.Dispose();
         DisplayGamma.Dispose();

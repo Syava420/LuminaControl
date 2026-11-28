@@ -34,11 +34,22 @@
     <EmbeddedResource Include="web\settings.js" />
     <EmbeddedResource Include="web\devices.js" />
     <EmbeddedResource Include="web\display.js" />
+    <EmbeddedResource Include="web\rgb.js" />
     <EmbeddedResource Include="web\screen.js" />
     <EmbeddedResource Include="web\screen-view.js" />
     <EmbeddedResource Include="web\icon-192.png" />
     <EmbeddedResource Include="web\icon-512.png" />
     <EmbeddedResource Include="web\apple-touch-icon.png" />
+    <EmbeddedResource Include="web\rgb\index.html" />
+    <EmbeddedResource Include="web\rgb\styles.css" />
+    <EmbeddedResource Include="web\rgb\keyboard.css" />
+    <EmbeddedResource Include="web\rgb\js\api.js" />
+    <EmbeddedResource Include="web\rgb\js\app.js" />
+    <EmbeddedResource Include="web\rgb\js\color-picker.js" />
+    <EmbeddedResource Include="web\rgb\js\keyboard-map.js" />
+    <EmbeddedResource Include="web\rgb\js\keyboard-view.js" />
+    <EmbeddedResource Include="web\rgb\js\presets-ui.js" />
+    <EmbeddedResource Include="web\rgb\js\toolbar.js" />
   </ItemGroup>
 
 </Project>

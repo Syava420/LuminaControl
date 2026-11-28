@@ -21,11 +21,13 @@ public sealed class PowerController : IDisposable
     private bool _timerActive;
 
     public event Action<SleepTimerState>? TimerChanged;
+    public static event Action? DisplaysTurningOff;
 
     public static void TurnOffDisplays()
     {
         try
         {
+            DisplaysTurningOff?.Invoke();
             PostMessage(HwndBroadcast, WmSysCommand, ScMonitorPower, MonitorPowerOff);
         }
         catch (Exception ex)

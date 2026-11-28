@@ -6,6 +6,7 @@ import { initTouchpad } from './touchpad.js';
 import { initKeyboard } from './keyboard.js';
 import { initDevices } from './devices.js';
 import { initDisplayControls } from './display.js';
+import { initRgbRemote } from './rgb.js';
 import { initScreenView } from './screen.js';
 
 const urlParams = new URLSearchParams(location.search);
@@ -64,6 +65,7 @@ let isDraggingVolume = false;
 let touchpadApi = null;
 let devicesApi = null;
 let displayApi = null;
+let rgbApi = null;
 let screenApi = null;
 let keyboardApi = null;
 let axiomApi = null;
@@ -306,6 +308,7 @@ function connectWebSocket() {
       else if (msg.type === 'audio') renderAudio(msg.data);
       else if (msg.type === 'timer') renderTimer(msg.data);
       else if (msg.type === 'night') displayApi?.renderNight(msg.data);
+      else if (msg.type === 'rgb') rgbApi?.renderRgbState(msg.data);
       else if (msg.type === 'power_profile') displayApi?.renderPowerProfile(msg.data?.profile);
       else if (msg.type === 'screen_displays') screenApi?.setDisplays(msg.data);
       else if (msg.type === 'screen_error') screenApi?.handleScreenError(msg.data?.message);
@@ -391,6 +394,7 @@ function applyFullState(state) {
   displayApi?.renderNight(state.night);
   displayApi?.renderDisplayMode(state.display);
   displayApi?.renderPowerProfile(state.powerProfile);
+  rgbApi?.renderRgbState(state.rgb);
   axiomApi?.renderState(state.axiom);
   renderAudio(state.audio);
   renderTimer(state.timer);
@@ -477,6 +481,13 @@ displayApi = initDisplayControls({
   getNightWarmth: () => prefs.nightWarmth,
   haptic,
   showToast
+});
+
+rgbApi = initRgbRemote({
+  sendReliable,
+  haptic,
+  showToast,
+  getToken: () => token
 });
 
 skipIntroBtn?.addEventListener('click', () => {

@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Legion 7 RGB — LuminaControl</title>
+  <link rel="stylesheet" href="/rgb/styles.css">
+  <link rel="stylesheet" href="/rgb/keyboard.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <a id="back-to-remote" class="mini-btn back-link" href="/" title="Вернуться в пульт LuminaControl">← Пульт</a>
+      <svg class="brand-icon" viewBox="0 0 28 28" aria-hidden="true">
+        <rect x="2" y="5" width="24" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"></rect>
+        <rect x="6" y="9" width="3.5" height="3" rx="0.8" fill="currentColor"></rect>
+        <rect x="11.5" y="9" width="3.5" height="3" rx="0.8" fill="currentColor"></rect>
+        <rect x="17" y="9" width="5" height="3" rx="0.8" fill="currentColor"></rect>
+        <rect x="6" y="14" width="16" height="3.5" rx="1" fill="currentColor"></rect>
+      </svg>
+      <div>
+        <h1>Legion 7 RGB</h1>
+        <p id="hw-badge" class="hw-badge" data-state="checking">
+          <span class="hw-dot" aria-hidden="true"></span>
+          <span id="hw-text">Проверка контроллера...</span>
+        </p>
+      </div>
+    </div>
+
+    <div class="topbar-actions" role="toolbar" focusgroup="toolbar wrap" aria-label="Быстрые действия подсветки">
+      <div class="segmented" role="group" aria-label="Режим раскраски">
+        <button id="mode-unified" type="button" class="seg-btn" aria-pressed="true">Единый цвет</button>
+        <button id="mode-custom" type="button" class="seg-btn" aria-pressed="false">Зоны и клавиши</button>
+      </div>
+
+      <span role="separator" aria-orientation="vertical"></span>
+
+      <div class="segmented" role="group" aria-label="Раскладка клавиатуры">
+        <button id="layout-iso" type="button" class="seg-btn" aria-pressed="true">ISO</button>
+        <button id="layout-ansi" type="button" class="seg-btn" aria-pressed="false">ANSI</button>
+      </div>
+
+      <span role="separator" aria-orientation="vertical"></span>
+
+      <button id="btn-toggle-off" type="button" class="btn btn-danger" aria-pressed="false">Выключить</button>
+      <button id="btn-reapply" type="button" class="btn btn-primary">Применить</button>
+      <button id="btn-hardware" type="button" class="btn">Fn + Пробел</button>
+    </div>
+  </header>
+
+  <main class="studio">
+    <section class="stage" aria-label="Схема подсветки ноутбука">
+      <div id="key-toolbar" class="key-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Выбор клавиш и кисть" aria-controls="keyboard-grid">
+        <div class="tool-group" role="group" aria-label="Быстрые группы клавиш">
+          <button type="button" class="chip-btn" data-select-group="all">Вся клавиатура</button>
+          <button type="button" class="chip-btn" data-select-group="wasd">WASD</button>
+          <button type="button" class="chip-btn" data-select-group="arrows">Стрелки</button>
+          <button type="button" class="chip-btn" data-select-group="frow">F1–F12</button>
+          <button type="button" class="chip-btn" data-select-group="digits">Цифры</button>
+          <button type="button" class="chip-btn" data-select-group="numpad">Numpad</button>
+        </div>
+
+        <span role="separator" aria-orientation="vertical"></span>
+
+        <div class="tool-group" role="group" aria-label="Инструмент покраски">
+          <button id="btn-brush" type="button" class="chip-btn" aria-pressed="false" title="Включите, чтобы красить клавиши проведением зажатой мыши">Кисть</button>
+          <button id="btn-reset-keys" type="button" class="chip-btn">Сбросить клавиши</button>
+        </div>
+      </div>
+
+      <div class="chassis" aria-label="Макет Lenovo Legion 7">
+        <button type="button" class="zone-bar zone-logo" data-zone="Logo" aria-pressed="false">
+          <span class="zone-swatch" aria-hidden="true"></span>
+          <span>Логотип крышки</span>
+          <span class="zone-bright-tag" data-zone-bright="Logo">85%</span>
+        </button>
+
+        <div class="chassis-middle">
+          <button type="button" class="zone-bar zone-vent" data-zone="Vents" aria-pressed="false" aria-label="Левые выдувы охлаждения">
+            <span class="zone-swatch" aria-hidden="true"></span>
+            <span class="vertical-label">Выдувы</span>
+            <span class="zone-bright-tag" data-zone-bright="Vents">85%</span>
+          </button>
+
+          <div id="keyboard-shell" class="keyboard-shell">
+            <div id="keyboard-grid" class="keyboard-grid" role="group" aria-label="Клавиатура Legion 7"></div>
+          </div>
+
+          <button type="button" class="zone-bar zone-vent" data-zone="Vents" aria-pressed="false" aria-label="Правые выдувы охлаждения">
+            <span class="zone-swatch" aria-hidden="true"></span>
+            <span class="vertical-label">Выдувы</span>
+            <span class="zone-bright-tag" data-zone-bright="Vents">85%</span>
+          </button>
+        </div>
+
+        <button type="button" class="zone-bar zone-neon" data-zone="NeonStrip" aria-pressed="false">
+          <span class="zone-swatch" aria-hidden="true"></span>
+          <span>Нижняя полоса корпуса</span>
+          <span class="zone-bright-tag" data-zone-bright="NeonStrip">85%</span>
+        </button>
+      </div>
+
+      <p class="stage-hint">Клик по клавише — выбор (с Ctrl — несколько, Esc — снять рамку). В режиме «Кисть» зажмите мышь и ведите по клавишам. Полосы вокруг — зоны корпуса.</p>
+    </section>
+
+    <aside class="inspector" aria-label="Настройки цвета, яркости и пресеты">
+      <section class="card">
+        <div class="card-head">
+          <h2>Цвет</h2>
+          <span id="target-badge" class="target-badge">Весь ноутбук</span>
+        </div>
+
+        <div class="picker-wrap">
+          <canvas id="sv-canvas" class="sv-canvas" width="280" height="94" aria-label="Палитра оттенка и яркости цвета"></canvas>
+          <canvas id="hue-canvas" class="hue-canvas" width="24" height="94" aria-label="Шкала тона"></canvas>
+        </div>
+
+        <div class="hex-row">
+          <span id="color-preview" class="color-preview" aria-hidden="true"></span>
+          <label for="hex-input">HEX</label>
+          <input id="hex-input" type="text" maxlength="7" spellcheck="false" autocomplete="off" value="#00A8FF">
+          <span id="rgb-readout" class="rgb-readout">0, 168, 255</span>
+        </div>
+
+        <div id="quick-swatches" class="quick-swatches" role="group" aria-label="Быстрые цвета"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div class="bright-title-group">
+            <label for="brightness-range" class="card-label">Яркость</label>
+            <span id="brightness-target" class="target-badge">Все зоны</span>
+          </div>
+          <div class="bright-controls">
+            <span id="brightness-value" class="mono-val">85%</span>
+            <button id="btn-brightness-all" type="button" class="mini-btn" title="Применить эту яркость ко всем 4 зонам">Ко всем</button>
+          </div>
+        </div>
+        <input id="brightness-range" class="range-slider" type="range" min="0" max="100" value="85">
+
+        <label class="switch-row">
+          <span>Восстанавливать после сна</span>
+          <input id="wake-restore" class="switch-input" type="checkbox" role="switch" checked>
+        </label>
+        <label class="switch-row">
+          <span>Гасить на внешнем экране</span>
+          <input id="auto-off-external" class="switch-input" type="checkbox" role="switch" checked>
+        </label>
+        <label class="switch-row">
+          <span>Гасить при отключении мониторов</span>
+          <input id="auto-off-monitor" class="switch-input" type="checkbox" role="switch" checked>
+        </label>
+      </section>
+
+      <section class="card presets-card">
+        <div class="card-head">
+          <h2>Мои пресеты</h2>
+        </div>
+
+        <div id="presets-list" class="presets-list" role="group" aria-label="Сохранённые пресеты"></div>
+
+        <div class="preset-actions">
+          <label class="visually-hidden" for="preset-name">Название пресета</label>
+          <input id="preset-name" type="text" maxlength="36" placeholder="Название пресета...">
+          <div class="preset-btns">
+            <button id="btn-preset-new" type="button" class="btn btn-primary">+ Новый</button>
+            <button id="btn-preset-update" type="button" class="btn">Обновить</button>
+            <button id="btn-preset-delete" type="button" class="btn btn-danger">Удалить</button>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <p id="status-text" role="status" aria-live="polite">Готово</p>
+  </footer>
+
+  <script src="/rgb/js/keyboard-map.js"></script>
+  <script src="/rgb/js/keyboard-view.js"></script>
+  <script src="/rgb/js/color-picker.js"></script>
+  <script src="/rgb/js/presets-ui.js"></script>
+  <script src="/rgb/js/toolbar.js"></script>
+  <script src="/rgb/js/api.js"></script>
+  <script src="/rgb/js/app.js"></script>
+</body>
+</html>
