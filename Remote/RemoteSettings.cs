@@ -24,6 +24,7 @@ public sealed class RemoteConfig
     public bool Enabled { get; set; } = true;
     public int Port { get; set; } = 8765;
     public string Token { get; set; } = string.Empty;
+    public string ChatToken { get; set; } = string.Empty;
     public string PreferredAdapterId { get; set; } = string.Empty;
 }
 
@@ -31,7 +32,7 @@ public static class RemoteSettings
 {
     private static readonly object FileLock = new();
 
-    private static readonly string ConfigDir = Path.Combine(
+    public static readonly string ConfigDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "LuminaControl"
     );
@@ -83,6 +84,13 @@ public static class RemoteSettings
             if (string.IsNullOrWhiteSpace(config.Token) || config.Token.Length < 16)
             {
                 config.Token = GenerateToken();
+                dirty = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(config.ChatToken) || config.ChatToken.Length < 16 ||
+                string.Equals(config.ChatToken, config.Token, StringComparison.Ordinal))
+            {
+                config.ChatToken = GenerateToken();
                 dirty = true;
             }
 

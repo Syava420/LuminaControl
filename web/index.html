@@ -13,13 +13,13 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/drop-chat.css">
 </head>
 <body>
   <header class="app-header">
     <div class="header-brand">
       <span class="brand-mark" aria-hidden="true"></span>
       <h1 class="brand-title">LuminaControl</h1>
-      <span id="pcName" class="brand-pc">ПК</span>
     </div>
     <div class="header-actions">
       <button id="fullscreenBtn" type="button" class="icon-btn" aria-pressed="false" aria-label="Во весь экран" title="Во весь экран">
@@ -359,6 +359,95 @@
         </div>
       </article>
     </section>
+
+    <section id="panel-drop" class="tab-panel chat-panel" role="tabpanel" aria-labelledby="tab-drop" hidden>
+      <div id="dropChatShell" class="chat-shell">
+        <header class="chat-head">
+          <div class="chat-head-peer">
+            <button id="dropBackRemoteBtn" type="button" class="tg-icon-btn tg-back-btn" aria-label="Вернуться к пульту ПК" title="К пульту ПК">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+              </svg>
+            </button>
+            <button id="dropPeerBtn" type="button" class="tg-peer-btn" aria-label="Настроить имя этого устройства">
+              <span id="dropAvatarEl" class="chat-avatar" aria-hidden="true">ПК</span>
+              <div class="chat-peer-meta">
+                <h2 id="dropPeerName">LuminaDrop</h2>
+                <p id="dropChatSub" class="chat-sub" data-conn="connecting">подключение...</p>
+              </div>
+            </button>
+          </div>
+          <div class="chat-head-actions">
+            <button id="dropQrBtn" type="button" class="tg-icon-btn" aria-label="QR-код для чата" title="Подключить устройство по QR">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                <path d="M14 14h3v3h-3z"></path>
+                <path d="M19 14h2v2"></path>
+                <path d="M14 19h2v2"></path>
+                <path d="M19 19h2v2h-2z"></path>
+              </svg>
+            </button>
+            <button id="dropMenuBtn" type="button" class="tg-icon-btn" aria-label="Меню чата" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="1.8"></circle>
+                <circle cx="12" cy="12" r="1.8"></circle>
+                <circle cx="12" cy="19" r="1.8"></circle>
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="dropMoreMenu" class="tg-more-menu" role="menu" hidden>
+          <button type="button" class="tg-menu-item" role="menuitem" data-menu-action="device-name">
+            <span>Моё имя</span>
+            <span id="dropDeviceNameBadge" class="tg-menu-badge">Телефон</span>
+          </button>
+          <div id="dropNativeMenuGroup" hidden>
+            <div class="tg-menu-sep"></div>
+            <button type="button" class="tg-menu-item" role="menuitem" data-native-mode="auto">Авторежим (Дома / Улица)</button>
+            <button type="button" class="tg-menu-item" role="menuitem" data-native-mode="pc">Подключаться к ПК</button>
+            <button type="button" class="tg-menu-item" role="menuitem" data-native-mode="hotspot">Раздавать чат по QR</button>
+            <button type="button" class="tg-menu-item" role="menuitem" data-native-action="scan-qr">Сканировать QR ПК</button>
+            <button type="button" class="tg-menu-item" role="menuitem" data-native-action="setup-pc">Ссылка на ПК…</button>
+          </div>
+          <div class="tg-menu-sep"></div>
+          <button type="button" class="tg-menu-item is-danger" role="menuitem" data-menu-action="clear-chat">Очистить переписку</button>
+        </div>
+
+        <div id="dropChatScroll" class="chat-scroll" aria-live="polite">
+          <div id="dropChatList" class="chat-list"></div>
+          <div id="dropChatBottomAnchor" class="chat-bottom-anchor is-scroll-target" aria-hidden="true"></div>
+          <button id="dropScrollDownBtn" type="button" class="chat-scroll-down" aria-label="Вниз к новым сообщениям">↓</button>
+        </div>
+
+        <form id="dropTextForm" class="chat-compose">
+          <input id="dropFileInput" type="file" multiple hidden>
+          <div class="tg-compose-pill">
+            <textarea id="dropTextInput" class="chat-textarea" rows="1" placeholder="Сообщение" aria-label="Сообщение или ссылка"></textarea>
+            <button id="dropSendClipboardBtn" type="button" class="tg-pill-icon-btn" aria-label="В буфер ПК" title="Отправить в буфер ПК" hidden>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+            </button>
+            <button id="dropPickBtn" type="button" class="tg-pill-icon-btn" aria-label="Прикрепить файлы или фото" title="Выбрать файлы">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+              </svg>
+            </button>
+          </div>
+          <button id="dropSendBtn" type="submit" class="chat-send-btn" aria-label="Отправить">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </form>
+      </div>
+    </section>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -402,7 +491,79 @@
       </svg>
       <span>Сайты</span>
     </button>
+    <button id="tab-drop" type="button" class="nav-tab" role="tab" aria-selected="false" aria-controls="panel-drop" data-tab="drop">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v12"></path>
+        <polyline points="8 11 12 15 16 11"></polyline>
+        <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+      </svg>
+      <span>Файлы</span>
+    </button>
   </nav>
+
+  <dialog id="dropLightboxDialog" class="lightbox-dialog" closedby="any" aria-labelledby="dropLightboxTitle">
+    <form method="dialog" class="lightbox-sheet">
+      <div class="lightbox-bar">
+        <div class="lightbox-meta">
+          <span id="dropLightboxTitle" class="lightbox-title">Просмотр</span>
+          <span id="dropLightboxCounter" class="lightbox-counter"></span>
+        </div>
+        <div class="lightbox-actions">
+          <a id="dropLightboxDownload" class="btn btn-accent btn-compact drop-link-btn" href="#" download>Скачать</a>
+          <button type="submit" value="close" class="btn btn-subtle btn-compact" aria-label="Закрыть просмотр" autofocus>✕</button>
+        </div>
+      </div>
+      <div id="dropLightboxStage" class="lightbox-stage">
+        <button id="dropLightboxPrev" type="button" class="lightbox-nav prev" aria-label="Предыдущее фото" hidden>‹</button>
+        <img id="dropLightboxImg" class="lightbox-img" alt="">
+        <button id="dropLightboxNext" type="button" class="lightbox-nav next" aria-label="Следующее фото" hidden>›</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dropContextDialog" class="tg-context-dialog" closedby="any" aria-label="Действия с сообщением">
+    <div id="dropContextPreview" class="tg-context-preview"></div>
+    <div id="dropContextActions" class="tg-context-list"></div>
+  </dialog>
+
+  <dialog id="dropQrDialog" closedby="any" aria-labelledby="dropQrTitle">
+    <form method="dialog" class="dialog-sheet qr-sheet">
+      <div class="dialog-head">
+        <h2 id="dropQrTitle">Подключить устройство</h2>
+        <button type="submit" value="close" class="btn btn-subtle btn-compact" aria-label="Закрыть QR">✕</button>
+      </div>
+      <div id="dropQrModeSeg" class="segmented seg-full" role="group" aria-label="Тип доступа по QR">
+        <button id="dropQrModeChat" type="button" class="seg-btn is-active" data-qr-mode="chat" aria-pressed="true">Только чат</button>
+        <button id="dropQrModeFull" type="button" class="seg-btn" data-qr-mode="full" aria-pressed="false">Полный пульт</button>
+      </div>
+      <p id="dropQrDesc" class="muted-note">Второе устройство (планшет или телефон) сможет обмениваться файлами и текстом без доступа к управлению ПК.</p>
+      <div class="qr-box-frame">
+        <img id="dropQrImg" class="qr-box-img" alt="QR код для подключения">
+      </div>
+      <input id="dropQrUrl" class="qr-url-field" type="text" readonly aria-label="Ссылка подключения">
+      <div class="dialog-actions">
+        <button id="dropQrCopyBtn" type="button" class="btn btn-accent">Копировать ссылку</button>
+        <button type="submit" value="close" class="btn btn-surface">Готово</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dropDeviceDialog" closedby="any" aria-labelledby="dropDeviceTitle">
+    <form id="dropDeviceForm" method="dialog" class="dialog-sheet">
+      <h2 id="dropDeviceTitle">Имя этого устройства</h2>
+      <p class="dialog-desc">Чтобы в общем чате сразу было видно, кто отправил файл (Телефон, Планшет и т.д.).</p>
+      <div class="device-presets-row">
+        <button type="button" class="btn btn-surface btn-compact" data-device-preset="Телефон">Телефон</button>
+        <button type="button" class="btn btn-surface btn-compact" data-device-preset="Планшет">Планшет</button>
+        <button type="button" class="btn btn-surface btn-compact" data-device-preset="Другое">Ноут 2</button>
+      </div>
+      <input id="dropDeviceInput" class="device-name-input" type="text" maxlength="24" placeholder="Например: Планшет" required>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn btn-surface">Отмена</button>
+        <button id="dropDeviceSaveBtn" type="submit" value="save" class="btn btn-accent">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="confirmDialog" closedby="any" aria-labelledby="confirmTitle">
     <form method="dialog" class="dialog-sheet">

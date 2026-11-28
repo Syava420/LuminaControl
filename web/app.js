@@ -8,6 +8,7 @@ import { initDevices } from './devices.js';
 import { initDisplayControls } from './display.js';
 import { initRgbRemote } from './rgb.js';
 import { initScreenView } from './screen.js';
+import { initDrop } from './drop.js';
 
 const urlParams = new URLSearchParams(location.search);
 const urlToken = urlParams.get('token');
@@ -53,11 +54,16 @@ let reconnectTimer = null;
 let reconnectDelay = 500;
 let heartbeatTimer = null;
 let pongTimeout = null;
+let wsConnectTimeout = null;
+let wsConnectStartedAt = 0;
 let lastInboundAt = 0;
+let lastConnectionState = 'connecting';
+let lastConnectionLabel = 'подключение...';
 let toastTimer = null;
 let blockedTimer = null;
 let blockedPriorFocus = null;
 let pendingPowerAction = null;
+let pendingConfirmCallback = null;
 let selectedTimerMode = 'sleep';
 let currentMuted = false;
 let isDraggingVolume = false;
@@ -71,6 +77,7 @@ let keyboardApi = null;
 let axiomApi = null;
 let sitesApi = null;
 let settingsApi = null;
+let dropApi = null;
 
 function syncSliderVisual(slider, customText) {
   if (!slider) return;
@@ -153,8 +160,11 @@ function haptic() {
 }
 
 function setStatus(state, label) {
+  lastConnectionState = state;
+  lastConnectionLabel = label;
   statusBtn.dataset.state = state;
   statusLabel.textContent = label;
+  dropApi?.setConnectionStatus?.(state, label);
 }
 
 async function apiPost(path, payload) {
@@ -204,9 +214,12 @@ async function sendReliable(wsPayload, httpPath, httpPayload) {
 function forceReconnect() {
   clearInterval(heartbeatTimer);
   clearTimeout(pongTimeout);
+  clearTimeout(wsConnectTimeout);
   clearTimeout(reconnectTimer);
   heartbeatTimer = null;
   pongTimeout = null;
+  wsConnectTimeout = null;
+  wsConnectStartedAt = 0;
 
   touchpadApi?.releaseHeldMouse();
 
@@ -258,6 +271,8 @@ function ensureAlive() {
   }
 
   if (ws.readyState === WebSocket.CONNECTING) {
+    if (Date.now() - wsConnectStartedAt < 3800) return;
+    forceReconnect();
     return;
   }
 
@@ -284,9 +299,19 @@ function connectWebSocket() {
   const socket = new WebSocket(wsUrl);
   socket.binaryType = 'arraybuffer';
   ws = socket;
+  wsConnectStartedAt = Date.now();
+  clearTimeout(wsConnectTimeout);
+  wsConnectTimeout = setTimeout(() => {
+    if (ws === socket && socket.readyState === WebSocket.CONNECTING) {
+      forceReconnect();
+    }
+  }, 3800);
 
   socket.addEventListener('open', () => {
     if (ws !== socket) return;
+    clearTimeout(wsConnectTimeout);
+    wsConnectTimeout = null;
+    wsConnectStartedAt = 0;
     lastInboundAt = Date.now();
     reconnectDelay = 500;
     setStatus('connected', 'Подключено');
@@ -314,6 +339,8 @@ function connectWebSocket() {
       else if (msg.type === 'screen_error') screenApi?.handleScreenError(msg.data?.message);
       else if (msg.type === 'axiom_state') axiomApi?.renderState(msg.data);
       else if (msg.type === 'axiom_ack') axiomApi?.handleAck(msg.data);
+      else if (msg.type === 'drop') dropApi?.renderState(msg.data);
+      else if (msg.type === 'drop_progress') dropApi?.handleProgress(msg.data);
       else if (msg.type === 'input_blocked') showBlockedNotice(msg.data?.message);
     } catch {}
   });
@@ -388,7 +415,16 @@ function renderTimer(timer) {
 
 function applyFullState(state) {
   if (!state) return;
-  pcNameEl.textContent = state.computerName || 'Компьютер';
+  const chatOnly = Boolean(state.chatOnly);
+  document.body.classList.toggle('is-chat-only', chatOnly);
+  if (pcNameEl) pcNameEl.textContent = state.computerName || 'Компьютер';
+
+  if (chatOnly) {
+    activateTab('drop');
+    dropApi?.renderState(state.drop, state.computerName, true);
+    return;
+  }
+
   settingsApi?.setElevation(Boolean(state.isElevated));
   displayApi?.renderMonitors(state.monitors, Boolean(state.linked));
   displayApi?.renderNight(state.night);
@@ -396,6 +432,7 @@ function applyFullState(state) {
   displayApi?.renderPowerProfile(state.powerProfile);
   rgbApi?.renderRgbState(state.rgb);
   axiomApi?.renderState(state.axiom);
+  dropApi?.renderState(state.drop, state.computerName, false);
   renderAudio(state.audio);
   renderTimer(state.timer);
 }
@@ -444,6 +481,12 @@ function activateTab(target) {
   document.getElementById('panel-input').hidden = target !== 'input';
   const sitesPanel = document.getElementById('panel-sites');
   if (sitesPanel) sitesPanel.hidden = target !== 'sites';
+  const dropPanel = document.getElementById('panel-drop');
+  if (dropPanel) dropPanel.hidden = target !== 'drop';
+
+  if (target === 'drop') {
+    dropApi?.onTabActivated?.();
+  }
 
   if (target !== 'input') {
     touchpadApi?.releaseHeldMouse();
@@ -566,6 +609,22 @@ devicesApi = initDevices({
   haptic,
   showToast
 });
+
+dropApi = initDrop({
+  token,
+  showToast,
+  haptic,
+  onBackToRemote: () => activateTab('remote'),
+  onRequestConfirm: ({ title, desc, btnText, onConfirm }) => {
+    pendingPowerAction = null;
+    pendingConfirmCallback = onConfirm;
+    confirmTitle.textContent = title || 'Подтвердите действие';
+    confirmDesc.textContent = desc || '';
+    confirmOkBtn.textContent = btnText || 'Подтвердить';
+    confirmDialog.showModal();
+  }
+});
+dropApi?.setConnectionStatus?.(lastConnectionState, lastConnectionLabel);
 
 statusBtn.addEventListener('click', () => {
   haptic();
@@ -693,11 +752,16 @@ cancelTimerBtn.addEventListener('click', () => {
 confirmDialog.addEventListener('close', () => {
   const val = confirmDialog.returnValue;
   confirmDialog.returnValue = '';
-  if (val === 'confirm' && pendingPowerAction) {
-    const action = pendingPowerAction;
-    sendReliable({ type: 'power', action }, '/api/power', { action }).catch(() => {});
+  if (val === 'confirm') {
+    if (pendingPowerAction) {
+      const action = pendingPowerAction;
+      sendReliable({ type: 'power', action }, '/api/power', { action }).catch(() => {});
+    } else if (pendingConfirmCallback) {
+      pendingConfirmCallback();
+    }
   }
   pendingPowerAction = null;
+  pendingConfirmCallback = null;
 });
 attachDialogLightDismissFallback(confirmDialog);
 

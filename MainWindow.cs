@@ -19,6 +19,7 @@ public class MainWindow : Window
     private readonly List<MonitorControlGroup> _controlGroups = [];
     private readonly RemoteManager? _remoteManager;
     private QrWindow? _qrWindow;
+    private DropWindow? _dropWindow;
     
     private StackPanel _monitorContainer = null!;
     private TextBlock _statusText = null!;
@@ -241,8 +242,29 @@ public class MainWindow : Window
         Styles.StyleActionButton(_remoteBtn);
         _remoteBtn.Padding = new Thickness(11, 7, 11, 7);
         _remoteBtn.Click += (s, e) => OpenQrWindow();
-        Grid.SetColumn(_remoteBtn, 1);
-        headerRow.Children.Add(_remoteBtn);
+
+        var dropBtn = new Button
+        {
+            Content = "Файлы",
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+            Cursor = Cursors.Hand,
+            ToolTip = "Обмен файлами и текстом с телефоном"
+        };
+        Styles.StyleActionButton(dropBtn);
+        dropBtn.Padding = new Thickness(10, 7, 10, 7);
+        dropBtn.Click += (s, e) => OpenDropWindow();
+
+        var headerActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        headerActions.Children.Add(dropBtn);
+        headerActions.Children.Add(_remoteBtn);
+
+        Grid.SetColumn(headerActions, 1);
+        headerRow.Children.Add(headerActions);
 
         contentGrid.Children.Add(headerRow);
 
@@ -534,6 +556,24 @@ public class MainWindow : Window
         }
     }
 
+    public void OpenDropWindow()
+    {
+        if (_remoteManager == null) return;
+
+        if (_dropWindow == null)
+        {
+            _dropWindow = new DropWindow(_remoteManager);
+            _dropWindow.Closed += (_, _) => _dropWindow = null;
+            _dropWindow.Show();
+        }
+        else
+        {
+            if (!_dropWindow.IsVisible) _dropWindow.Show();
+            _dropWindow.Activate();
+            _dropWindow.Focus();
+        }
+    }
+
     private void UpdateRemoteButtonIndicator()
     {
         if (_remoteManager == null || _remoteDot == null) return;
@@ -619,6 +659,7 @@ public class MainWindow : Window
         else
         {
             _qrWindow?.Close();
+            _dropWindow?.Close();
             base.OnClosing(e);
         }
     }

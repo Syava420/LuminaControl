@@ -26,6 +26,7 @@ public sealed class RemoteManager : IDisposable
     public PowerController Power { get; }
     public DisplayGammaController DisplayGamma { get; }
     public RgbController Rgb { get; }
+    public DropController Drop { get; }
     public RemoteServer Server { get; }
 
     public Action<string, int>? OnRemoteBrightnessRequested { get; set; }
@@ -40,11 +41,13 @@ public sealed class RemoteManager : IDisposable
         Power = new PowerController();
         DisplayGamma = new DisplayGammaController();
         Rgb = new RgbController();
+        Drop = new DropController();
         Server = new RemoteServer(
             Audio,
             Power,
             DisplayGamma,
             Rgb,
+            Drop,
             GetMonitorSnapshots,
             GetLinkedSnapshot,
             HandleRemoteBrightness,
@@ -55,7 +58,7 @@ public sealed class RemoteManager : IDisposable
 
         if (Config.Enabled)
         {
-            Server.Start(Config.Port, Config.Token);
+            Server.Start(Config.Port, Config.Token, Config.ChatToken);
         }
 
         _ = Task.Run(() => Rgb.InitializeStartup(DisplayTopologyController.GetDisplayModeState().Mode));
@@ -105,7 +108,7 @@ public sealed class RemoteManager : IDisposable
         RemoteSettings.Save(Config);
 
         if (enabled)
-            Server.Start(Config.Port, Config.Token);
+            Server.Start(Config.Port, Config.Token, Config.ChatToken);
         else
             Server.Stop();
 
@@ -116,9 +119,18 @@ public sealed class RemoteManager : IDisposable
     {
         Config.Token = RemoteSettings.GenerateToken();
         RemoteSettings.Save(Config);
-        Server.UpdateToken(Config.Token);
+        Server.UpdateToken(Config.Token, Config.ChatToken);
         StateUpdated?.Invoke();
         return Config.Token;
+    }
+
+    public string RotateChatToken()
+    {
+        Config.ChatToken = RemoteSettings.GenerateToken();
+        RemoteSettings.Save(Config);
+        Server.UpdateToken(Config.Token, Config.ChatToken);
+        StateUpdated?.Invoke();
+        return Config.ChatToken;
     }
 
     public void SetPreferredAdapter(string adapterId)
@@ -132,6 +144,12 @@ public sealed class RemoteManager : IDisposable
     {
         int port = Server.IsRunning && Server.ActualPort > 0 ? Server.ActualPort : Config.Port;
         return $"http://{ipAddress}:{port}/?token={Uri.EscapeDataString(Config.Token)}";
+    }
+
+    public string BuildChatUrl(string ipAddress)
+    {
+        int port = Server.IsRunning && Server.ActualPort > 0 ? Server.ActualPort : Config.Port;
+        return $"http://{ipAddress}:{port}/?token={Uri.EscapeDataString(Config.ChatToken)}";
     }
 
     private void OnNetworkAddressChanged(object? sender, EventArgs e)
@@ -203,7 +221,7 @@ public sealed class RemoteManager : IDisposable
             if (_disposed) return;
             if (Config.Enabled && !Server.IsRunning)
             {
-                Server.Start(Config.Port, Config.Token);
+                Server.Start(Config.Port, Config.Token, Config.ChatToken);
             }
             StateUpdated?.Invoke();
         }, null, delayMs, Timeout.Infinite);

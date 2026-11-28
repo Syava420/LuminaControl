@@ -7,7 +7,6 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
-using QRCoder;
 
 namespace LuminaControl.Remote;
 
@@ -350,51 +349,11 @@ public sealed class QrWindow : Window
             string url = _remote.BuildConnectionUrl(selected.IpAddress);
             _urlBox.Text = url;
             _qrContainer.Opacity = 1.0;
-            _qrImage.Source = RenderQrBitmap(url);
+            _qrImage.Source = QrSvgHelper.RenderWpfBitmap(url);
         }
         finally
         {
             _suppressEvents = false;
         }
-    }
-
-    private static BitmapSource RenderQrBitmap(string content)
-    {
-        using var gen = new QRCodeGenerator();
-        using QRCodeData data = gen.CreateQrCode(content, QRCodeGenerator.ECCLevel.M);
-        int size = data.ModuleMatrix.Count;
-        const int scale = 6;
-        int pxSize = size * scale;
-
-        byte[] pixels = new byte[pxSize * pxSize];
-        for (int y = 0; y < size; y++)
-        {
-            var row = data.ModuleMatrix[y];
-            for (int x = 0; x < size; x++)
-            {
-                byte color = row[x] ? (byte)0x12 : (byte)0xFF;
-                for (int sy = 0; sy < scale; sy++)
-                {
-                    int rowOffset = (y * scale + sy) * pxSize + x * scale;
-                    for (int sx = 0; sx < scale; sx++)
-                    {
-                        pixels[rowOffset + sx] = color;
-                    }
-                }
-            }
-        }
-
-        var bmp = BitmapSource.Create(
-            pxSize,
-            pxSize,
-            96,
-            96,
-            PixelFormats.Gray8,
-            null,
-            pixels,
-            pxSize
-        );
-        bmp.Freeze();
-        return bmp;
     }
 }

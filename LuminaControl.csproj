@@ -17,6 +17,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
     <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
@@ -25,6 +26,7 @@
     <Resource Include="app.ico" />
     <EmbeddedResource Include="web\index.html" />
     <EmbeddedResource Include="web\style.css" />
+    <EmbeddedResource Include="web\drop-chat.css" />
     <EmbeddedResource Include="web\app.js" />
     <EmbeddedResource Include="web\fullscreen.js" />
     <EmbeddedResource Include="web\axiom-pad.js" />
@@ -37,6 +39,9 @@
     <EmbeddedResource Include="web\rgb.js" />
     <EmbeddedResource Include="web\screen.js" />
     <EmbeddedResource Include="web\screen-view.js" />
+    <EmbeddedResource Include="web\drop.js" />
+    <EmbeddedResource Include="web\drop-chat.js" />
+    <EmbeddedResource Include="web\drop-overlays.js" />
     <EmbeddedResource Include="web\icon-192.png" />
     <EmbeddedResource Include="web\icon-512.png" />
     <EmbeddedResource Include="web\apple-touch-icon.png" />

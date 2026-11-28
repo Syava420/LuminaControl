@@ -38,6 +38,12 @@
     layoutAnsi: document.getElementById("layout-ansi"),
     btnToggleOff: document.getElementById("btn-toggle-off"),
     btnReapply: document.getElementById("btn-reapply"),
+    btnReapplyMobile: document.getElementById("btn-reapply-mobile"),
+    btnRgbSettings: document.getElementById("btn-rgb-settings"),
+    rgbSettingsDialog: document.getElementById("rgb-settings-dialog"),
+    tabButtons: Array.from(document.querySelectorAll("[data-rgb-tab]")),
+    quickZoneButtons: Array.from(document.querySelectorAll("[data-quick-zone]")),
+    quickZoneDots: Array.from(document.querySelectorAll("[data-quick-dot]")),
     btnHardware: document.getElementById("btn-hardware"),
     keyToolbar: document.getElementById("key-toolbar"),
     btnBrush: document.getElementById("btn-brush"),
@@ -283,6 +289,20 @@
       selectedZone: state.selectedZone,
       selectedKeys: state.selectedKeys
     });
+    const cfg = state.config;
+    if (!cfg) return;
+    for (const dot of dom.quickZoneDots) {
+      const z = dot.dataset.quickDot;
+      const col = z === "Unified"
+        ? (cfg.UnifiedColorHex || (cfg.ZoneColors && cfg.ZoneColors.Keyboard) || "#A855F7")
+        : ((cfg.ZoneColors && cfg.ZoneColors[z]) || cfg.UnifiedColorHex || "#A855F7");
+      dot.style.background = col;
+    }
+    for (const qBtn of dom.quickZoneButtons) {
+      const z = qBtn.dataset.quickZone;
+      const active = z === "Unified" ? Boolean(cfg.UnifiedMode) : (!cfg.UnifiedMode && state.selectedZone === z);
+      qBtn.setAttribute("aria-pressed", String(active));
+    }
   }
 
   function renderBadges() {
@@ -524,7 +544,7 @@
       sendApplyNow(true);
     });
 
-    dom.btnReapply.addEventListener("click", async () => {
+    const triggerReapply = async () => {
       try {
         const res = await global.LegionApi.reapply();
         syncFromServerResponse(res, false);
@@ -532,7 +552,47 @@
       } catch (err) {
         setStatus(err.message, true);
       }
+    };
+    dom.btnReapply?.addEventListener("click", triggerReapply);
+    dom.btnReapplyMobile?.addEventListener("click", triggerReapply);
+
+    dom.btnRgbSettings?.addEventListener("click", () => {
+      if (dom.rgbSettingsDialog && !dom.rgbSettingsDialog.open) {
+        dom.rgbSettingsDialog.showModal();
+      }
     });
+    dom.rgbSettingsDialog?.addEventListener("click", (e) => {
+      if (e.target === dom.rgbSettingsDialog) dom.rgbSettingsDialog.close();
+    });
+
+    for (const tBtn of dom.tabButtons) {
+      tBtn.addEventListener("click", () => {
+        const nextTab = tBtn.dataset.rgbTab || "quick";
+        document.body.dataset.rgbTab = nextTab;
+        for (const b of dom.tabButtons) {
+          b.setAttribute("aria-pressed", String(b === tBtn));
+        }
+      });
+    }
+
+    for (const qBtn of dom.quickZoneButtons) {
+      qBtn.addEventListener("click", () => {
+        if (!state.config) return;
+        const zone = qBtn.dataset.quickZone;
+        state.selectedKeys.clear();
+        state.brushMode = false;
+        if (zone === "Unified") {
+          state.config.UnifiedMode = true;
+          state.config.ActivePresetId = null;
+          renderAll();
+          sendApplyNow(true);
+        } else {
+          state.config.UnifiedMode = false;
+          state.selectedZone = zone;
+          renderAll();
+        }
+      });
+    }
 
     dom.btnHardware.addEventListener("click", async () => {
       try {

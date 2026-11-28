@@ -20,15 +20,24 @@ public sealed record RemoteStateDto(
     string ComputerName,
     bool Linked,
     IReadOnlyList<MonitorStateDto> Monitors,
-    AudioState Audio,
-    SleepTimerState Timer,
-    NightModeState Night,
-    DisplayModeState Display,
+    AudioState? Audio,
+    SleepTimerState? Timer,
+    NightModeState? Night,
+    DisplayModeState? Display,
     string PowerProfile,
-    AxiomBridgeStateDto Axiom,
+    AxiomBridgeStateDto? Axiom,
     bool IsElevated,
-    RgbStateDto Rgb
+    RgbStateDto? Rgb,
+    DropStateDto Drop,
+    bool ChatOnly = false
 );
+
+internal enum RemoteAuthScope
+{
+    None = 0,
+    ChatOnly = 1,
+    Full = 2
+}
 
 public sealed partial class RemoteServer : IDisposable
 {
@@ -38,6 +47,7 @@ public sealed partial class RemoteServer : IDisposable
         new(StringComparer.Ordinal)
         {
             ["/style.css"] = ("web.style.css", "text/css; charset=utf-8"),
+            ["/drop-chat.css"] = ("web.drop-chat.css", "text/css; charset=utf-8"),
             ["/app.js"] = ("web.app.js", "application/javascript; charset=utf-8"),
             ["/fullscreen.js"] = ("web.fullscreen.js", "application/javascript; charset=utf-8"),
             ["/axiom-pad.js"] = ("web.axiom-pad.js", "application/javascript; charset=utf-8"),
@@ -50,6 +60,9 @@ public sealed partial class RemoteServer : IDisposable
             ["/rgb.js"] = ("web.rgb.js", "application/javascript; charset=utf-8"),
             ["/screen.js"] = ("web.screen.js", "application/javascript; charset=utf-8"),
             ["/screen-view.js"] = ("web.screen-view.js", "application/javascript; charset=utf-8"),
+            ["/drop.js"] = ("web.drop.js", "application/javascript; charset=utf-8"),
+            ["/drop-chat.js"] = ("web.drop-chat.js", "application/javascript; charset=utf-8"),
+            ["/drop-overlays.js"] = ("web.drop-overlays.js", "application/javascript; charset=utf-8"),
             ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
             ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
             ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png"),
@@ -68,6 +81,7 @@ public sealed partial class RemoteServer : IDisposable
     private readonly PowerController _power;
     private readonly DisplayGammaController _gamma;
     private readonly RgbController _rgb;
+    private readonly DropController _drop;
     private readonly Func<IReadOnlyList<MonitorStateDto>> _getMonitors;
     private readonly Func<bool> _getLinked;
     private readonly Action<string, int> _setBrightness;
@@ -80,6 +94,7 @@ public sealed partial class RemoteServer : IDisposable
     private CancellationTokenSource? _cts;
     private CancellationTokenSource? _skipIntroCts;
     private string _token = string.Empty;
+    private string _chatToken = string.Empty;
     private long _lastBlockedNotifyTickMs;
     private bool _disposed;
 
@@ -95,6 +110,7 @@ public sealed partial class RemoteServer : IDisposable
         PowerController power,
         DisplayGammaController gamma,
         RgbController rgb,
+        DropController drop,
         Func<IReadOnlyList<MonitorStateDto>> getMonitors,
         Func<bool> getLinked,
         Action<string, int> setBrightness,
@@ -104,6 +120,7 @@ public sealed partial class RemoteServer : IDisposable
         _power = power;
         _gamma = gamma;
         _rgb = rgb;
+        _drop = drop;
         _getMonitors = getMonitors;
         _getLinked = getLinked;
         _setBrightness = setBrightness;
@@ -112,11 +129,14 @@ public sealed partial class RemoteServer : IDisposable
         _audio.AudioChanged += state => BroadcastEvent("audio", state);
         _power.TimerChanged += state => BroadcastEvent("timer", state);
         _rgb.StateChanged += state => BroadcastEvent("rgb", state);
+        _drop.DropChanged += state => BroadcastEvent("drop", state);
+        _drop.ProgressChanged += progress => BroadcastEvent("drop_progress", progress);
     }
 
-    public void UpdateToken(string token)
+    public void UpdateToken(string token, string? chatToken = null)
     {
         _token = token;
+        if (!string.IsNullOrEmpty(chatToken)) _chatToken = chatToken;
         foreach (var kv in _clients)
         {
             if (_clients.TryRemove(kv.Key, out var client))
@@ -127,12 +147,13 @@ public sealed partial class RemoteServer : IDisposable
         StatusChanged?.Invoke();
     }
 
-    public bool Start(int preferredPort, string token)
+    public bool Start(int preferredPort, string token, string? chatToken = null)
     {
         lock (_lifecycleSync)
         {
             StopInternal();
             _token = token;
+            _chatToken = chatToken ?? string.Empty;
             LastError = null;
 
             Exception? lastBindEx = null;
@@ -218,6 +239,8 @@ public sealed partial class RemoteServer : IDisposable
             {
                 TcpClient tcp = await _listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
                 tcp.NoDelay = true;
+                tcp.ReceiveBufferSize = 1024 * 1024;
+                tcp.SendBufferSize = 1024 * 1024;
                 _ = Task.Run(() => HandleConnectionAsync(tcp, ct), ct);
             }
             catch (OperationCanceledException)
@@ -248,27 +271,41 @@ public sealed partial class RemoteServer : IDisposable
 
             if (req.IsWebSocketUpgrade && string.Equals(req.Path, "/ws", StringComparison.Ordinal))
             {
-                if (!HttpHelper.IsTokenValid(_token, req.Token))
+                RemoteAuthScope wsScope = ResolveAuthScope(req.Token);
+                if (wsScope == RemoteAuthScope.None)
                 {
                     await HttpHelper.WriteResponseAsync(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
                     return;
                 }
 
-                await HandleWebSocketAsync(tcp, stream, req, ct).ConfigureAwait(false);
+                await HandleWebSocketAsync(tcp, stream, req, wsScope, ct).ConfigureAwait(false);
                 handedOffToWebSocket = true;
                 return;
             }
 
             if (req.IsWebSocketUpgrade && string.Equals(req.Path, "/ws-ext", StringComparison.Ordinal))
             {
-                if (!HttpHelper.IsTokenValid(_token, req.Token))
+                RemoteAuthScope extScope = ResolveAuthScope(req.Token);
+                if (extScope == RemoteAuthScope.None)
                 {
                     await HttpHelper.WriteResponseAsync(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+                    return;
+                }
+                if (extScope == RemoteAuthScope.ChatOnly)
+                {
+                    await HttpHelper.WriteResponseAsync(stream, 403, "Forbidden", "application/json; charset=utf-8", "{\"error\":\"chat_only_token\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
                     return;
                 }
 
                 await HandleExtensionWebSocketAsync(tcp, stream, req, ct).ConfigureAwait(false);
                 handedOffToWebSocket = true;
+                return;
+            }
+
+            if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(req.Path, "/api/drop/upload", StringComparison.Ordinal))
+            {
+                await TryHandleDropUploadAsync(stream, req, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -314,7 +351,8 @@ public sealed partial class RemoteServer : IDisposable
             }
         }
 
-        if (!HttpHelper.IsTokenValid(_token, req.Token))
+        RemoteAuthScope scope = ResolveAuthScope(req.Token);
+        if (scope == RemoteAuthScope.None)
         {
             if (string.Equals(req.Path, "/", StringComparison.Ordinal) ||
                 string.Equals(req.Path, "/index.html", StringComparison.Ordinal) ||
@@ -340,14 +378,21 @@ public sealed partial class RemoteServer : IDisposable
             return;
         }
 
+        if (scope == RemoteAuthScope.ChatOnly && !IsChatAllowedRoute(req.Method, req.Path))
+        {
+            await HttpHelper.WriteResponseAsync(stream, 403, "Forbidden", "application/json; charset=utf-8", "{\"error\":\"chat_only_token\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+            return;
+        }
+
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
             (string.Equals(req.Path, "/", StringComparison.Ordinal) || string.Equals(req.Path, "/index.html", StringComparison.Ordinal)))
         {
+            string matchedToken = scope == RemoteAuthScope.Full ? _token : _chatToken;
             string htmlText = Encoding.UTF8.GetString(HttpHelper.ReadEmbeddedResource("web.index.html"));
-            string tokenizedManifestHref = $"href=\"/manifest.webmanifest?token={Uri.EscapeDataString(_token)}\"";
+            string tokenizedManifestHref = $"href=\"/manifest.webmanifest?token={Uri.EscapeDataString(matchedToken)}\"";
             htmlText = htmlText.Replace("href=\"/manifest.webmanifest\"", tokenizedManifestHref, StringComparison.Ordinal);
             byte[] html = Encoding.UTF8.GetBytes(htmlText);
-            string setCookie = $"lumina_token={_token}; Path=/; SameSite=Lax";
+            string setCookie = $"lumina_token={matchedToken}; Path=/; SameSite=Lax";
             await HttpHelper.WriteResponseAsync(stream, 200, "OK", "text/html; charset=utf-8", html, setCookie, ct).ConfigureAwait(false);
             return;
         }
@@ -368,7 +413,7 @@ public sealed partial class RemoteServer : IDisposable
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
             string.Equals(req.Path, "/api/state", StringComparison.Ordinal))
         {
-            await HttpHelper.WriteJsonAsync(stream, 200, "OK", BuildState(), ct).ConfigureAwait(false);
+            await HttpHelper.WriteJsonAsync(stream, 200, "OK", BuildState(scope), ct).ConfigureAwait(false);
             return;
         }
 
@@ -394,6 +439,12 @@ public sealed partial class RemoteServer : IDisposable
 
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
             await TryHandleScreenGetAsync(stream, req, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            await TryHandleDropGetAsync(stream, req, scope, ct).ConfigureAwait(false))
         {
             return;
         }
@@ -608,11 +659,13 @@ public sealed partial class RemoteServer : IDisposable
                     return true;
                 if (await TryHandleSystemPostAsync(stream, path, root, ct).ConfigureAwait(false))
                     return true;
+                if (await TryHandleDropPostAsync(stream, path, root, ct).ConfigureAwait(false))
+                    return true;
                 return await TryHandleScreenPostAsync(stream, path, root, ct).ConfigureAwait(false);
         }
     }
 
-    private async Task HandleWebSocketAsync(TcpClient tcp, NetworkStream stream, ParsedHttpRequest req, CancellationToken ct)
+    private async Task HandleWebSocketAsync(TcpClient tcp, NetworkStream stream, ParsedHttpRequest req, RemoteAuthScope wsScope, CancellationToken ct)
     {
         if (!req.Headers.TryGetValue("sec-websocket-key", out string? wsKey) || string.IsNullOrWhiteSpace(wsKey))
         {
@@ -633,13 +686,14 @@ public sealed partial class RemoteServer : IDisposable
 
         using var ws = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(15));
         var clientId = Guid.NewGuid();
-        var client = new WsClient(ws, tcp);
+        bool isChatOnly = wsScope == RemoteAuthScope.ChatOnly;
+        var client = new WsClient(ws, tcp, isChatOnly);
         _clients[clientId] = client;
         StatusChanged?.Invoke();
 
         try
         {
-            await client.SendJsonAsync(new { type = "state", data = BuildState() }, ct).ConfigureAwait(false);
+            await client.SendJsonAsync(new { type = "state", data = BuildState(wsScope) }, ct).ConfigureAwait(false);
 
             var buffer = new byte[16 * 1024];
             var msgStream = new MemoryStream();
@@ -693,6 +747,8 @@ public sealed partial class RemoteServer : IDisposable
             using var doc = JsonDocument.Parse(msgJson);
             var root = doc.RootElement;
             string type = GetString(root, "type");
+            if (sender.IsChatOnly && !string.Equals(type, "ping", StringComparison.Ordinal))
+                return;
 
             switch (type)
             {
@@ -950,8 +1006,27 @@ public sealed partial class RemoteServer : IDisposable
         }
     }
 
-    private RemoteStateDto BuildState()
+    private RemoteStateDto BuildState(RemoteAuthScope scope = RemoteAuthScope.Full)
     {
+        if (scope == RemoteAuthScope.ChatOnly)
+        {
+            return new RemoteStateDto(
+                Environment.MachineName,
+                false,
+                [],
+                null,
+                null,
+                null,
+                null,
+                string.Empty,
+                null,
+                false,
+                null,
+                _drop.GetState(),
+                ChatOnly: true
+            );
+        }
+
         return new RemoteStateDto(
             Environment.MachineName,
             _getLinked(),
@@ -963,8 +1038,33 @@ public sealed partial class RemoteServer : IDisposable
             PowerPlanController.GetProfile(),
             _extBridge.GetState(),
             StartupManager.IsElevated(),
-            _rgb.GetStateSnapshot()
+            _rgb.GetStateSnapshot(),
+            _drop.GetState(),
+            ChatOnly: false
         );
+    }
+
+    private RemoteAuthScope ResolveAuthScope(string? candidate)
+    {
+        if (HttpHelper.IsTokenValid(_token, candidate)) return RemoteAuthScope.Full;
+        if (HttpHelper.IsTokenValid(_chatToken, candidate)) return RemoteAuthScope.ChatOnly;
+        return RemoteAuthScope.None;
+    }
+
+    private static bool IsChatAllowedRoute(string method, string path)
+    {
+        if (string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
+        {
+            return path is "/" or "/index.html" or "/manifest.webmanifest" or "/api/state" or "/api/drop/state" or "/api/drop/qr"
+                   || path.StartsWith("/api/drop/files/", StringComparison.Ordinal);
+        }
+
+        if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
+        {
+            return path is "/api/drop/upload" or "/api/drop/text" or "/api/drop/clipboard" or "/api/drop/open-url" or "/api/drop/delete" or "/api/drop/clear";
+        }
+
+        return false;
     }
 
     private int StartSkipIntro(int seconds, int stepSeconds)
@@ -1026,9 +1126,12 @@ public sealed partial class RemoteServer : IDisposable
     private void BroadcastEvent(string eventType, object data)
     {
         if (_clients.IsEmpty) return;
+        bool allowedForChatOnly = eventType is "drop" or "drop_progress";
         var payload = new { type = eventType, data };
         foreach (var kv in _clients)
         {
+            if (kv.Value.IsChatOnly && !allowedForChatOnly)
+                continue;
             _ = kv.Value.SendJsonAsync(payload, CancellationToken.None);
         }
     }
@@ -1060,8 +1163,9 @@ public sealed partial class RemoteServer : IDisposable
         _captureGate.Dispose();
     }
 
-    private sealed partial class WsClient(WebSocket socket, TcpClient tcp) : IDisposable
+    private sealed partial class WsClient(WebSocket socket, TcpClient tcp, bool isChatOnly = false) : IDisposable
     {
+        public bool IsChatOnly { get; } = isChatOnly;
         private readonly SemaphoreSlim _sendLock = new(1, 1);
         private readonly HashSet<string> _heldButtons = new(StringComparer.OrdinalIgnoreCase);
         private readonly object _heldLock = new();

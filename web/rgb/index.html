@@ -2,15 +2,15 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Legion 7 RGB — LuminaControl</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Подсветка — LuminaControl</title>
   <link rel="stylesheet" href="/rgb/styles.css">
   <link rel="stylesheet" href="/rgb/keyboard.css">
 </head>
-<body>
+<body data-rgb-tab="quick">
   <header class="topbar">
     <div class="brand">
-      <a id="back-to-remote" class="mini-btn back-link" href="/" title="Вернуться в пульт LuminaControl">← Пульт</a>
+      <a id="back-to-remote" class="mini-btn back-link" href="/" title="Вернуться в пульт LuminaControl">←</a>
       <svg class="brand-icon" viewBox="0 0 28 28" aria-hidden="true">
         <rect x="2" y="5" width="24" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"></rect>
         <rect x="6" y="9" width="3.5" height="3" rx="0.8" fill="currentColor"></rect>
@@ -18,41 +18,36 @@
         <rect x="17" y="9" width="5" height="3" rx="0.8" fill="currentColor"></rect>
         <rect x="6" y="14" width="16" height="3.5" rx="1" fill="currentColor"></rect>
       </svg>
-      <div>
-        <h1>Legion 7 RGB</h1>
+      <div class="brand-copy">
+        <h1>Подсветка RGB</h1>
         <p id="hw-badge" class="hw-badge" data-state="checking">
           <span class="hw-dot" aria-hidden="true"></span>
-          <span id="hw-text">Проверка контроллера...</span>
+          <span id="hw-text">Подключение...</span>
         </p>
       </div>
     </div>
 
     <div class="topbar-actions" role="toolbar" focusgroup="toolbar wrap" aria-label="Быстрые действия подсветки">
-      <div class="segmented" role="group" aria-label="Режим раскраски">
-        <button id="mode-unified" type="button" class="seg-btn" aria-pressed="true">Единый цвет</button>
-        <button id="mode-custom" type="button" class="seg-btn" aria-pressed="false">Зоны и клавиши</button>
+      <div class="segmented rgb-desktop-only" role="group" aria-label="Режим раскраски">
+        <button id="mode-unified" type="button" class="seg-btn" aria-pressed="true">Единый</button>
+        <button id="mode-custom" type="button" class="seg-btn" aria-pressed="false">Зоны</button>
       </div>
-
-      <span role="separator" aria-orientation="vertical"></span>
-
-      <div class="segmented" role="group" aria-label="Раскладка клавиатуры">
-        <button id="layout-iso" type="button" class="seg-btn" aria-pressed="true">ISO</button>
-        <button id="layout-ansi" type="button" class="seg-btn" aria-pressed="false">ANSI</button>
-      </div>
-
-      <span role="separator" aria-orientation="vertical"></span>
-
+      <button id="btn-reapply" type="button" class="btn btn-primary rgb-desktop-only">Применить</button>
       <button id="btn-toggle-off" type="button" class="btn btn-danger" aria-pressed="false">Выключить</button>
-      <button id="btn-reapply" type="button" class="btn btn-primary">Применить</button>
-      <button id="btn-hardware" type="button" class="btn">Fn + Пробел</button>
+      <button id="btn-rgb-settings" type="button" class="btn icon-gear-btn" aria-label="Дополнительные настройки подсветки" title="Настройки клавиатуры и автогашения">⚙</button>
     </div>
   </header>
+
+  <nav class="rgb-mobile-tabs" role="tablist" aria-label="Режим настройки подсветки">
+    <button type="button" class="seg-btn rgb-tab-btn" data-rgb-tab="quick" aria-pressed="true">Быстро и зоны</button>
+    <button type="button" class="seg-btn rgb-tab-btn" data-rgb-tab="keys" aria-pressed="false">По клавишам</button>
+  </nav>
 
   <main class="studio">
     <section class="stage" aria-label="Схема подсветки ноутбука">
       <div id="key-toolbar" class="key-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Выбор клавиш и кисть" aria-controls="keyboard-grid">
         <div class="tool-group" role="group" aria-label="Быстрые группы клавиш">
-          <button type="button" class="chip-btn" data-select-group="all">Вся клавиатура</button>
+          <button type="button" class="chip-btn" data-select-group="all">Вся</button>
           <button type="button" class="chip-btn" data-select-group="wasd">WASD</button>
           <button type="button" class="chip-btn" data-select-group="arrows">Стрелки</button>
           <button type="button" class="chip-btn" data-select-group="frow">F1–F12</button>
@@ -60,15 +55,13 @@
           <button type="button" class="chip-btn" data-select-group="numpad">Numpad</button>
         </div>
 
-        <span role="separator" aria-orientation="vertical"></span>
-
         <div class="tool-group" role="group" aria-label="Инструмент покраски">
           <button id="btn-brush" type="button" class="chip-btn" aria-pressed="false" title="Включите, чтобы красить клавиши проведением зажатой мыши">Кисть</button>
-          <button id="btn-reset-keys" type="button" class="chip-btn">Сбросить клавиши</button>
+          <button id="btn-reset-keys" type="button" class="chip-btn">Сбросить</button>
         </div>
       </div>
 
-      <div class="chassis" aria-label="Макет Lenovo Legion 7">
+      <div id="chassis-card" class="chassis" aria-label="Макет Lenovo Legion 7">
         <button type="button" class="zone-bar zone-logo" data-zone="Logo" aria-pressed="false">
           <span class="zone-swatch" aria-hidden="true"></span>
           <span>Логотип крышки</span>
@@ -100,14 +93,42 @@
         </button>
       </div>
 
-      <p class="stage-hint">Клик по клавише — выбор (с Ctrl — несколько, Esc — снять рамку). В режиме «Кисть» зажмите мышь и ведите по клавишам. Полосы вокруг — зоны корпуса.</p>
+      <p id="stage-hint" class="stage-hint">Тап по клавише — выбор. Листайте схему внутри рамки или выберите группу выше.</p>
     </section>
 
     <aside class="inspector" aria-label="Настройки цвета, яркости и пресеты">
-      <section class="card">
+      <section id="quick-zones-card" class="card rgb-zones-card">
+        <div class="card-head">
+          <h2>Куда применить цвет</h2>
+        </div>
+        <div class="quick-zones-grid" role="group" aria-label="Быстрый выбор зоны">
+          <button type="button" class="quick-zone-pill" data-quick-zone="Unified" aria-pressed="false">
+            <span class="preset-dot" data-quick-dot="Unified"></span>
+            <span>Весь ноутбук</span>
+          </button>
+          <button type="button" class="quick-zone-pill" data-quick-zone="Keyboard" aria-pressed="true">
+            <span class="preset-dot" data-quick-dot="Keyboard"></span>
+            <span>Клавиатура</span>
+          </button>
+          <button type="button" class="quick-zone-pill" data-quick-zone="Logo" aria-pressed="false">
+            <span class="preset-dot" data-quick-dot="Logo"></span>
+            <span>Логотип</span>
+          </button>
+          <button type="button" class="quick-zone-pill" data-quick-zone="Vents" aria-pressed="false">
+            <span class="preset-dot" data-quick-dot="Vents"></span>
+            <span>Выдувы</span>
+          </button>
+          <button type="button" class="quick-zone-pill" data-quick-zone="NeonStrip" aria-pressed="false">
+            <span class="preset-dot" data-quick-dot="NeonStrip"></span>
+            <span>Низ корпуса</span>
+          </button>
+        </div>
+      </section>
+
+      <section id="color-card" class="card">
         <div class="card-head">
           <h2>Цвет</h2>
-          <span id="target-badge" class="target-badge">Весь ноутбук</span>
+          <span id="target-badge" class="target-badge">Клавиатура</span>
         </div>
 
         <div class="picker-wrap">
@@ -125,11 +146,11 @@
         <div id="quick-swatches" class="quick-swatches" role="group" aria-label="Быстрые цвета"></div>
       </section>
 
-      <section class="card">
+      <section id="brightness-card" class="card">
         <div class="card-head">
           <div class="bright-title-group">
             <label for="brightness-range" class="card-label">Яркость</label>
-            <span id="brightness-target" class="target-badge">Все зоны</span>
+            <span id="brightness-target" class="target-badge">Клавиатура</span>
           </div>
           <div class="bright-controls">
             <span id="brightness-value" class="mono-val">85%</span>
@@ -137,24 +158,11 @@
           </div>
         </div>
         <input id="brightness-range" class="range-slider" type="range" min="0" max="100" value="85">
-
-        <label class="switch-row">
-          <span>Восстанавливать после сна</span>
-          <input id="wake-restore" class="switch-input" type="checkbox" role="switch" checked>
-        </label>
-        <label class="switch-row">
-          <span>Гасить на внешнем экране</span>
-          <input id="auto-off-external" class="switch-input" type="checkbox" role="switch" checked>
-        </label>
-        <label class="switch-row">
-          <span>Гасить при отключении мониторов</span>
-          <input id="auto-off-monitor" class="switch-input" type="checkbox" role="switch" checked>
-        </label>
       </section>
 
-      <section class="card presets-card">
+      <section id="presets-card" class="card presets-card">
         <div class="card-head">
-          <h2>Мои пресеты</h2>
+          <h2>Пресеты</h2>
         </div>
 
         <div id="presets-list" class="presets-list" role="group" aria-label="Сохранённые пресеты"></div>
@@ -175,6 +183,45 @@
   <footer class="statusbar">
     <p id="status-text" role="status" aria-live="polite">Готово</p>
   </footer>
+
+  <dialog id="rgb-settings-dialog" class="rgb-settings-dialog" closedby="any" aria-labelledby="rgbSettingsTitle">
+    <form method="dialog" class="rgb-dialog-sheet">
+      <div class="card-head">
+        <h2 id="rgbSettingsTitle">Настройки контроллера</h2>
+        <button type="submit" value="close" class="mini-btn" aria-label="Закрыть настройки">✕</button>
+      </div>
+
+      <div class="dialog-row-block">
+        <span class="dialog-caption">Раскладка клавиатуры</span>
+        <div class="segmented" role="group" aria-label="Раскладка клавиатуры">
+          <button id="layout-iso" type="button" class="seg-btn" aria-pressed="true">ISO</button>
+          <button id="layout-ansi" type="button" class="seg-btn" aria-pressed="false">ANSI</button>
+        </div>
+      </div>
+
+      <div class="dialog-btn-pair">
+        <button id="btn-reapply-mobile" type="button" class="btn btn-primary">Применить заново</button>
+        <button id="btn-hardware" type="button" class="btn">Fn + Пробел</button>
+      </div>
+
+      <div class="dialog-switches">
+        <label class="switch-row">
+          <span>Восстанавливать после сна</span>
+          <input id="wake-restore" class="switch-input" type="checkbox" role="switch" checked>
+        </label>
+        <label class="switch-row">
+          <span>Гасить на внешнем экране</span>
+          <input id="auto-off-external" class="switch-input" type="checkbox" role="switch" checked>
+        </label>
+        <label class="switch-row">
+          <span>Гасить при отключении мониторов</span>
+          <input id="auto-off-monitor" class="switch-input" type="checkbox" role="switch" checked>
+        </label>
+      </div>
+
+      <button type="submit" value="close" class="btn">Готово</button>
+    </form>
+  </dialog>
 
   <script src="/rgb/js/keyboard-map.js"></script>
   <script src="/rgb/js/keyboard-view.js"></script>

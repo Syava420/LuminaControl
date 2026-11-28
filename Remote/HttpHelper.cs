@@ -19,7 +19,9 @@ internal sealed record ParsedHttpRequest(
     Dictionary<string, string> Query,
     Dictionary<string, string> Headers,
     byte[] Body,
-    bool IsWebSocketUpgrade
+    bool IsWebSocketUpgrade,
+    long ContentLength,
+    byte[] InitialBodyBytes
 );
 
 internal static class HttpHelper
@@ -105,25 +107,41 @@ internal static class HttpHelper
             }
         }
 
-        int contentLength = 0;
+        long contentLength = 0;
         if (headers.TryGetValue("content-length", out string? clStr))
         {
-            int.TryParse(clStr, out contentLength);
-            contentLength = Math.Clamp(contentLength, 0, 256 * 1024);
+            long.TryParse(clStr, out contentLength);
+            if (contentLength < 0) contentLength = 0;
         }
 
+        bool isStreamingUpload = string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) &&
+                                 string.Equals(path, "/api/drop/upload", StringComparison.Ordinal);
+
         byte[] body = [];
-        if (contentLength > 0)
+        byte[] initialBodyBytes = [];
+
+        if (isStreamingUpload)
         {
-            body = new byte[contentLength];
-            int alreadyRead = Math.Min(allBytes.Length - headerEndIndex, contentLength);
+            int leftoverCount = Math.Max(0, allBytes.Length - headerEndIndex);
+            if (contentLength > 0 && leftoverCount > 0)
+            {
+                int take = (int)Math.Min(leftoverCount, contentLength);
+                initialBodyBytes = new byte[take];
+                Buffer.BlockCopy(allBytes, headerEndIndex, initialBodyBytes, 0, take);
+            }
+        }
+        else if (contentLength > 0)
+        {
+            int clampedLen = (int)Math.Min(contentLength, 256 * 1024);
+            body = new byte[clampedLen];
+            int alreadyRead = Math.Min(allBytes.Length - headerEndIndex, clampedLen);
             if (alreadyRead > 0)
                 Buffer.BlockCopy(allBytes, headerEndIndex, body, 0, alreadyRead);
 
             int offset = alreadyRead;
-            while (offset < contentLength)
+            while (offset < clampedLen)
             {
-                int r = await stream.ReadAsync(body.AsMemory(offset, contentLength - offset), token).ConfigureAwait(false);
+                int r = await stream.ReadAsync(body.AsMemory(offset, clampedLen - offset), token).ConfigureAwait(false);
                 if (r <= 0) break;
                 offset += r;
             }
@@ -133,7 +151,7 @@ internal static class HttpHelper
         bool isWs = headers.TryGetValue("upgrade", out string? upg) &&
                     string.Equals(upg, "websocket", StringComparison.OrdinalIgnoreCase);
 
-        return new ParsedHttpRequest(method, path, authToken, queryDict, headers, body, isWs);
+        return new ParsedHttpRequest(method, path, authToken, queryDict, headers, body, isWs, contentLength, initialBodyBytes);
     }
 
     private static string? ExtractToken(string? queryToken, Dictionary<string, string> headers)

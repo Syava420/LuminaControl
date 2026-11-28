@@ -13,6 +13,8 @@ namespace LuminaControl;
 public static class Program
 {
     private static Mutex? _instanceMutex;
+    private static EventWaitHandle? _restoreEvent;
+    private static RegisteredWaitHandle? _restoreWaitHandle;
     private static System.Windows.Forms.NotifyIcon? _notifyIcon;
     private static MainWindow? _mainWindow;
     private static RemoteManager? _remoteManager;
@@ -22,9 +24,6 @@ public static class Program
     [STAThread]
     public static void Main()
     {
-        Logger.Init();
-        Logger.Log("App starting on modern .NET 8...");
-        
         // Initialize WinForms visual styles for ContextMenuStrip stability
         System.Windows.Forms.Application.EnableVisualStyles();
         System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
@@ -61,11 +60,14 @@ public static class Program
                 return;
             }
 
-            // Listen for restore events from subsequent launches
-            var restoreEvent = new EventWaitHandle(false, EventResetMode.AutoReset, restoreEventName);
-            ThreadPool.RegisterWaitForSingleObject(restoreEvent, (state, timedOut) =>
+            Logger.Init();
+            Logger.Log("App starting on modern .NET 8...");
+
+            // Keep wait handle referenced for the lifetime of the app so GC never drops restore notifications.
+            _restoreEvent = new EventWaitHandle(false, EventResetMode.AutoReset, restoreEventName);
+            _restoreWaitHandle = ThreadPool.RegisterWaitForSingleObject(_restoreEvent, (state, timedOut) =>
             {
-                Application.Current?.Dispatcher?.Invoke(() => RestoreWindow());
+                Application.Current?.Dispatcher?.BeginInvoke(() => RestoreWindow());
             }, null, -1, false);
 
             // 2. Initialize WPF Application
@@ -138,7 +140,7 @@ public static class Program
     private static void SetupTrayIcon(Application app)
     {
         _notifyIcon = new System.Windows.Forms.NotifyIcon();
-        _notifyIcon.Text = "LuminaControl - Яркость мониторов";
+        _notifyIcon.Text = "LuminaControl — Яркость и Файлы";
         _trayIcon = GetTrayIcon();
         _notifyIcon.Icon = _trayIcon;
         _notifyIcon.Visible = true;
@@ -174,6 +176,10 @@ public static class Program
         remoteItem.Click += (s, e) => Application.Current?.Dispatcher?.Invoke(() => _mainWindow?.OpenQrWindow());
         remoteItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
 
+        var dropItem = new System.Windows.Forms.ToolStripMenuItem("Файлы / Дроп");
+        dropItem.Click += (s, e) => Application.Current?.Dispatcher?.Invoke(() => _mainWindow?.OpenDropWindow());
+        dropItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
+
         var adminItem = new System.Windows.Forms.ToolStripMenuItem(
             StartupManager.IsElevated() ? "Перезапустить" : "Перезапустить от админа"
         );
@@ -190,6 +196,7 @@ public static class Program
 
         contextMenu.Items.Add(openItem);
         contextMenu.Items.Add(remoteItem);
+        contextMenu.Items.Add(dropItem);
         if (_remoteManager != null)
         {
             RgbTrayMenu.AttachToMenu(contextMenu, _remoteManager.Rgb, OpenRgbEditorWindow);
@@ -199,6 +206,7 @@ public static class Program
         contextMenu.Items.Add(exitItem);
 
         _notifyIcon.ContextMenuStrip = contextMenu;
+        Logger.Log("Tray icon initialized");
     }
 
     private static Icon GetTrayIcon()

@@ -397,6 +397,7 @@
 
   /* Buttons */
   .btn {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -797,9 +798,9 @@
     bottom: 0;
     z-index: 30;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-    padding: 6px max(10px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
     background: rgba(18, 18, 20, 0.94);
     backdrop-filter: blur(16px);
     border-top: 1px solid var(--border);
@@ -812,15 +813,25 @@
     gap: 6px;
     min-inline-size: 0;
     min-block-size: 46px;
-    padding-inline: 6px;
+    padding-inline: 4px;
     border: 1px solid transparent;
     border-radius: 12px;
     background: transparent;
     color: var(--text-muted);
     font-size: 13px;
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
     touch-action: manipulation;
+  }
+
+  @media (max-width: 460px) {
+    .nav-tab {
+      flex-direction: column;
+      gap: 2px;
+      font-size: 11px;
+      padding-block: 4px;
+    }
   }
 
   .nav-tab.is-active {
@@ -1992,9 +2003,13 @@
 }
 
 .rgb-editor-link {
+  box-sizing: border-box;
   text-decoration: none;
   justify-content: center;
-  width: 100%;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 9px 14px;
+  margin-top: 2px;
 }
 
 #rgbStatusBadge[data-state="on"] {
@@ -2013,6 +2028,17 @@
   background: var(--accent-soft);
   border-color: var(--accent);
   color: #e0e7ff;
+}
+
+@layer components {
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
 }
 
 @layer utilities {

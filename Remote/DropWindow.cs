@@ -1,0 +1,408 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Shell;
+using LuminaControl.Remote.Rgb;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace LuminaControl.Remote;
+
+public sealed class DropWindow : Window
+{
+    private readonly RemoteManager _remote;
+    private WebView2? _webView;
+    private Grid _contentHost = null!;
+    private TextBlock _statusText = null!;
+    private Ellipse _statusDot = null!;
+    private Window? _qrPopup;
+    private bool _webInitStarted;
+
+    public DropWindow(RemoteManager remote)
+    {
+        _remote = remote;
+
+        Title = "LuminaDrop — Чат";
+        Width = 460;
+        Height = 700;
+        MinWidth = 360;
+        MinHeight = 520;
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = false;
+        ResizeMode = ResizeMode.CanResize;
+        Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x11, 0x17));
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        AllowDrop = true;
+
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 0,
+            ResizeBorderThickness = new Thickness(6),
+            GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(10)
+        });
+
+        try { Icon = BitmapFrame.Create(new Uri("pack://application:,,,/LuminaControl;component/app.ico", UriKind.RelativeOrAbsolute)); } catch { }
+
+        BuildUi();
+
+        PreviewKeyDown += OnWindowPreviewKeyDown;
+        DragEnter += OnWindowDragEnter;
+        DragOver += OnWindowDragOver;
+        Drop += OnWindowDrop;
+        Loaded += (_, _) => _ = InitializeWebChatAsync();
+        Closed += (_, _) =>
+        {
+            try { _qrPopup?.Close(); } catch { }
+            try { _webView?.Dispose(); } catch { }
+        };
+    }
+
+    private string BuildLocalChatUrl()
+    {
+        if (!_remote.Server.IsRunning)
+            _remote.SetEnabled(true);
+
+        int port = _remote.Server.ActualPort > 0 ? _remote.Server.ActualPort : _remote.Config.Port;
+        return $"http://127.0.0.1:{port}/?token={Uri.EscapeDataString(_remote.Config.ChatToken)}&device={Uri.EscapeDataString("ПК")}&embed=pc";
+    }
+
+    private void BuildUi()
+    {
+        var frame = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x11, 0x17)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x27, 0x2E, 0x3B)),
+            BorderThickness = new Thickness(1)
+        };
+
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var titleBar = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x15, 0x1B, 0x24)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x22, 0x29, 0x36)),
+            BorderThickness = new Thickness(0, 0, 0, 1)
+        };
+        titleBar.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Left) DragMove(); };
+
+        var titleGrid = new Grid();
+        titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var peerStack = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(12, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _statusDot = new Ellipse
+        {
+            Width = 8, Height = 8,
+            Fill = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E)),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        peerStack.Children.Add(_statusDot);
+
+        var titleMeta = new StackPanel();
+        titleMeta.Children.Add(new TextBlock
+        {
+            Text = "LuminaDrop",
+            FontFamily = Styles.MainFont, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Styles.BrushText
+        });
+        _statusText = new TextBlock
+        {
+            Text = "Telegram-чат · файлы и ссылки",
+            FontFamily = Styles.MainFont, FontSize = 10.5, Foreground = Styles.BrushTextMuted
+        };
+        titleMeta.Children.Add(_statusText);
+        peerStack.Children.Add(titleMeta);
+        titleGrid.Children.Add(peerStack);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        actions.Children.Add(MakeHeaderBtn("Папка", () => _remote.Drop.OpenDropFolder()));
+
+        var moreBtn = MakeHeaderBtn("⋮", () => { });
+        moreBtn.Padding = new Thickness(9, 4, 9, 4);
+        moreBtn.ToolTip = "Меню чата";
+        moreBtn.ContextMenu = BuildMoreContextMenu();
+        moreBtn.Click += (_, _) =>
+        {
+            if (moreBtn.ContextMenu != null)
+            {
+                moreBtn.ContextMenu.PlacementTarget = moreBtn;
+                moreBtn.ContextMenu.IsOpen = true;
+            }
+        };
+        actions.Children.Add(moreBtn);
+
+        var closeBtn = new Button { Content = "✕", ToolTip = "Свернуть", Height = 43 };
+        Styles.StyleCloseButton(closeBtn);
+        closeBtn.Click += (_, _) => Hide();
+        actions.Children.Add(closeBtn);
+
+        Grid.SetColumn(actions, 1);
+        titleGrid.Children.Add(actions);
+        titleBar.Child = titleGrid;
+        Grid.SetRow(titleBar, 0);
+        root.Children.Add(titleBar);
+
+        _contentHost = new Grid { Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x11, 0x17)) };
+        _webView = new WebView2
+        {
+            DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xFF, 0x0E, 0x11, 0x17)
+        };
+        _contentHost.Children.Add(_webView);
+
+        Grid.SetRow(_contentHost, 1);
+        root.Children.Add(_contentHost);
+
+        frame.Child = root;
+        Content = frame;
+    }
+
+    private async Task InitializeWebChatAsync()
+    {
+        if (_webInitStarted || _webView == null) return;
+        _webInitStarted = true;
+
+        try
+        {
+            string userDataDir = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "LuminaControl",
+                "WebView2");
+            Directory.CreateDirectory(userDataDir);
+
+            var env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
+            await _webView.EnsureCoreWebView2Async(env);
+
+            var core = _webView.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreDefaultScriptDialogsEnabled = true;
+
+            core.NavigationStarting += (_, args) =>
+            {
+                if (Uri.TryCreate(args.Uri, UriKind.Absolute, out Uri? u) &&
+                    !u.IsLoopback &&
+                    (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps))
+                {
+                    args.Cancel = true;
+                    OpenExternalUrl(args.Uri);
+                }
+            };
+
+            core.NewWindowRequested += (_, args) =>
+            {
+                if (!string.IsNullOrWhiteSpace(args.Uri))
+                {
+                    args.Handled = true;
+                    OpenExternalUrl(args.Uri);
+                }
+            };
+
+            _webView.Source = new Uri(BuildLocalChatUrl());
+            _statusText.Text = "онлайн · синхронизировано";
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"DropWindow WebView2 init failed: {ex.Message}");
+            _statusDot.Fill = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+            _statusText.Text = "WebView2 недоступен — открой в браузере";
+            ShowBrowserFallback();
+        }
+    }
+
+    private static void OpenExternalUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void ShowBrowserFallback()
+    {
+        _contentHost.Children.Clear();
+        var stack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(24)
+        };
+        stack.Children.Add(new TextBlock
+        {
+            Text = "Встроенный движок WebView2 не запустился. Открой Telegram-чат прямо в браузере ПК.",
+            FontFamily = Styles.MainFont, FontSize = 13, Foreground = Styles.BrushText,
+            TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 14), MaxWidth = 300
+        });
+        var openBtn = new Button { Content = "Открыть чат в браузере", Cursor = Cursors.Hand };
+        Styles.StyleActionButton(openBtn);
+        openBtn.Padding = new Thickness(16, 9, 16, 9);
+        openBtn.Click += (_, _) => BrowserLauncher.OpenWebUi(BuildLocalChatUrl());
+        stack.Children.Add(openBtn);
+        _contentHost.Children.Add(stack);
+    }
+
+    private Button MakeHeaderBtn(string text, Action onClick)
+    {
+        var btn = new Button { Content = text, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 4, 0) };
+        Styles.StyleActionButton(btn);
+        btn.Padding = new Thickness(8, 4, 8, 4);
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private ContextMenu BuildMoreContextMenu()
+    {
+        var menu = new ContextMenu
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x1B, 0x22, 0x2E)),
+            Foreground = Styles.BrushText,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x2D, 0x36, 0x46)),
+            BorderThickness = new Thickness(1)
+        };
+
+        MenuItem MakeItem(string header, Action action)
+        {
+            var item = new MenuItem
+            {
+                Header = header,
+                Foreground = Styles.BrushText,
+                Background = Brushes.Transparent
+            };
+            item.Click += (_, _) => action();
+            return item;
+        }
+
+        menu.Items.Add(MakeItem("QR чат (гостевой)", OpenGuestQrPopup));
+        menu.Items.Add(MakeItem("Открыть в браузере", () => BrowserLauncher.OpenWebUi(BuildLocalChatUrl())));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MakeItem("Очистить переписку", () =>
+        {
+            _remote.Drop.ClearItems();
+            _statusText.Text = "Переписка очищена";
+        }));
+        return menu;
+    }
+
+    private void OpenGuestQrPopup()
+    {
+        var adapters = RemoteSettings.GetLanAdapters();
+        var selected = RemoteSettings.ResolvePreferredAdapter(_remote.Config, adapters);
+        if (selected == null)
+        {
+            _statusText.Text = "Локальная Wi-Fi сеть не найдена";
+            return;
+        }
+
+        string chatUrl = _remote.BuildChatUrl(selected.IpAddress);
+        try { _qrPopup?.Close(); } catch { }
+
+        var w = new Window
+        {
+            Title = "QR для чата (гостевой доступ)",
+            Width = 310,
+            SizeToContent = SizeToContent.Height,
+            WindowStyle = WindowStyle.ToolWindow,
+            Background = new SolidColorBrush(Color.FromRgb(0x13, 0x16, 0x1D)),
+            Foreground = Styles.BrushText,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize
+        };
+
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Вход только в чат и файлы (без пульта ПК)",
+            FontFamily = Styles.MainFont, FontSize = 12, Foreground = Styles.BrushText,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10)
+        });
+        panel.Children.Add(new Border
+        {
+            Background = Brushes.White, CornerRadius = new CornerRadius(10), Padding = new Thickness(10),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = new Image { Source = QrSvgHelper.RenderWpfBitmap(chatUrl, 6), Width = 200, Height = 200 }
+        });
+        panel.Children.Add(new TextBox
+        {
+            Text = chatUrl, IsReadOnly = true, Margin = new Thickness(0, 10, 0, 8),
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x1C, 0x24)), Foreground = Styles.BrushTextMuted,
+            BorderBrush = Styles.BrushBorder, Padding = new Thickness(8, 5, 8, 5), FontSize = 10.5
+        });
+        var copyBtn = new Button { Content = "Копировать гостевую ссылку", Cursor = Cursors.Hand };
+        Styles.StyleActionButton(copyBtn);
+        copyBtn.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(chatUrl); copyBtn.Content = "Скопировано ✓"; } catch { }
+        };
+        panel.Children.Add(copyBtn);
+
+        w.Content = panel;
+        _qrPopup = w;
+        w.Show();
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.V && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            try
+            {
+                if (Clipboard.ContainsFileDropList())
+                {
+                    var paths = Clipboard.GetFileDropList().Cast<string>().Where(File.Exists).ToList();
+                    if (paths.Count > 0)
+                    {
+                        int added = _remote.Drop.AddPcFiles(paths);
+                        _statusText.Text = $"Вставлено файлов: {added}";
+                        e.Handled = true;
+                    }
+                }
+            }
+            catch { }
+        }
+        else if (e.Key == Key.Escape)
+        {
+            Hide();
+            e.Handled = true;
+        }
+    }
+
+    private void OnWindowDragEnter(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnWindowDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnWindowDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+        {
+            int count = _remote.Drop.AddPcFiles(files);
+            _statusText.Text = count > 0 ? $"Отправлено файлов: {count}" : "Выберите файлы (папки не поддерживаются)";
+        }
+    }
+}
