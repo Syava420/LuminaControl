@@ -160,42 +160,16 @@ public static class SystemInputController
     public static bool MoveOrActAtScreenNorm(int monitorIndex, double normX, double normY, string action, out bool blocked)
     {
         blocked = false;
-        if (!ScreenMirrorController.TryResolvePixelPoint(
-                monitorIndex,
-                normX,
-                normY,
-                out int px,
-                out int py,
-                out int vLeft,
-                out int vTop,
-                out int vWidth,
-                out int vHeight))
+        if (!ScreenMirrorController.TryResolvePixelPoint(monitorIndex, normX, normY, out int px, out int py))
         {
             return false;
         }
-
-        int absX = Math.Clamp((int)Math.Floor(((px - vLeft + 0.5) * 65536.0) / Math.Max(1, vWidth)), 0, 65535);
-        int absY = Math.Clamp((int)Math.Floor(((py - vTop + 0.5) * 65536.0) / Math.Max(1, vHeight)), 0, 65535);
 
         IntPtr prevDpi = IntPtr.Zero;
         try
         {
             prevDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
-            var moveInput = new INPUT
-            {
-                Type = InputMouse,
-                Data = new InputUnion
-                {
-                    Mouse = new MOUSEINPUT
-                    {
-                        Dx = absX,
-                        Dy = absY,
-                        DwFlags = MouseEventFMove | MouseEventFAbsolute | MouseEventFVirtualDesk
-                    }
-                }
-            };
-
-            if (!InjectInputs([moveInput]))
+            if (!SetCursorPos(px, py))
             {
                 blocked = true;
                 return false;
@@ -430,6 +404,9 @@ public static class SystemInputController
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);

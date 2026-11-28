@@ -41,6 +41,7 @@ public sealed partial class RemoteServer : IDisposable
             ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8"),
             ["/display.js"] = ("web.display.js", "application/javascript; charset=utf-8"),
             ["/screen.js"] = ("web.screen.js", "application/javascript; charset=utf-8"),
+            ["/screen-view.js"] = ("web.screen-view.js", "application/javascript; charset=utf-8"),
             ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
             ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
             ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png")
@@ -386,6 +387,7 @@ public sealed partial class RemoteServer : IDisposable
                 string mode = GetString(root, "mode");
                 bool ok = DisplayTopologyController.SwitchMode(mode, () =>
                 {
+                    ScreenMirrorController.InvalidateDisplayCache();
                     _gamma.ReapplyAll();
                     _onRefreshMonitors();
                     BroadcastScreenDisplays();
@@ -644,6 +646,8 @@ public sealed partial class RemoteServer : IDisposable
                 case "mouse_move":
                     if (!SystemInputController.MoveMouse(GetInt(root, "dx"), GetInt(root, "dy")))
                         NotifyInputBlocked();
+                    else
+                        NudgeActiveScreenStreams(false);
                     break;
 
                 case "mouse_click":
@@ -719,6 +723,7 @@ public sealed partial class RemoteServer : IDisposable
                 case "display_mode":
                     DisplayTopologyController.SwitchMode(GetString(root, "mode"), () =>
                     {
+                        ScreenMirrorController.InvalidateDisplayCache();
                         _gamma.ReapplyAll();
                         _onRefreshMonitors();
                         BroadcastScreenDisplays();

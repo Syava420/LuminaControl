@@ -29,6 +29,13 @@ public sealed partial class RemoteServer
             return true;
         }
 
+        if (string.Equals(req.Path, "/api/input/cursor", StringComparison.Ordinal))
+        {
+            bool ok = ScreenMirrorController.TryGetCursorPhysicalPosition(out int x, out int y);
+            await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok, x, y }, ct).ConfigureAwait(false);
+            return true;
+        }
+
         if (string.Equals(req.Path, "/api/screen/frame", StringComparison.Ordinal))
         {
             int monitor = ParseQueryInt(req.Query, "monitor", 0);
@@ -91,7 +98,7 @@ public sealed partial class RemoteServer
         bool enabled = GetBool(root, "enabled");
         int monitor = GetInt(root, "monitor", 0);
         int width = GetInt(root, "width", 960);
-        int quality = GetInt(root, "quality", 62);
+        int quality = GetInt(root, "quality", 58);
 
         if (!enabled)
         {
@@ -110,7 +117,7 @@ public sealed partial class RemoteServer
         }
         else
         {
-            client.NudgeStream();
+            client.NudgeStream(forceKeyframe: true);
         }
     }
 
@@ -135,7 +142,7 @@ public sealed partial class RemoteServer
                 }
 
                 long now = Environment.TickCount64;
-                bool forceKeyFrame = forceRequested || (now - lastForcedAt >= 1500);
+                bool forceKeyFrame = forceRequested || (now - lastForcedAt >= 2500);
 
                 ScreenCaptureFrame frame;
                 await _captureGate.WaitAsync(ct).ConfigureAwait(false);
@@ -156,7 +163,7 @@ public sealed partial class RemoteServer
                         lastErrorSentAt = now;
                         await client.SendJsonAsync(new { type = "screen_error", data = new { message = frame.Error } }, ct).ConfigureAwait(false);
                     }
-                    await client.WaitStreamDelayOrNudgeAsync(700, ct).ConfigureAwait(false);
+                    await client.WaitStreamDelayOrNudgeAsync(600, ct).ConfigureAwait(false);
                     continue;
                 }
 
@@ -166,13 +173,15 @@ public sealed partial class RemoteServer
                     await client.SendJsonAsync(new { type = "screen_error", data = new { message = string.Empty } }, ct).ConfigureAwait(false);
                 }
 
-                if (!frame.Unchanged && frame.Packet.Length > 0)
+                bool sentFrame = !frame.Unchanged && frame.Packet.Length > 0;
+                if (sentFrame)
                 {
                     lastForcedAt = now;
                     await client.SendBinaryAsync(frame.Packet, ct).ConfigureAwait(false);
                 }
 
-                await client.WaitStreamDelayOrNudgeAsync(145, ct).ConfigureAwait(false);
+                // 28ms (~25-30 FPS) when moving/animating, 115ms when static to save CPU/battery
+                await client.WaitStreamDelayOrNudgeAsync(sentFrame ? 28 : 115, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { }
@@ -182,11 +191,11 @@ public sealed partial class RemoteServer
         }
     }
 
-    private void NudgeActiveScreenStreams()
+    private void NudgeActiveScreenStreams(bool forceKeyframe = false)
     {
         foreach (var kv in _clients)
         {
-            kv.Value.NudgeStream();
+            kv.Value.NudgeStream(forceKeyframe);
         }
     }
 
@@ -267,11 +276,11 @@ public sealed partial class RemoteServer
             }
         }
 
-        public void NudgeStream()
+        public void NudgeStream(bool forceKeyframe = false)
         {
             lock (_streamSync)
             {
-                _streamForceRequested = true;
+                if (forceKeyframe) _streamForceRequested = true;
                 ReleaseWakeUnsafe();
             }
         }

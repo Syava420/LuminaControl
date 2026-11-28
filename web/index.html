@@ -203,19 +203,30 @@
         </div>
 
         <div id="screenInlineWrap" class="screen-inline-wrap" hidden>
-          <div id="screenStage" class="screen-stage" tabindex="0" aria-label="Живой экран компьютера — тап для клика, два пальца для приближения">
-            <div id="screenCanvasWrap" class="screen-canvas-wrap">
-              <canvas id="screenCanvas" width="960" height="600"></canvas>
+          <div id="screenStage" class="screen-stage" tabindex="0" aria-label="Живой экран компьютера">
+            <div id="screenRotator" class="screen-rotator">
+              <div id="screenCanvasWrap" class="screen-canvas-wrap">
+                <canvas id="screenCanvas" width="960" height="600"></canvas>
+              </div>
             </div>
             <span id="screenClickRipple" class="screen-ripple" aria-hidden="true"></span>
             <span id="screenBadge" class="pad-badge" hidden></span>
             <button id="screenZoomResetBtn" type="button" class="pad-help-btn screen-zoom-btn" hidden aria-label="Сбросить приближение">1.0×</button>
             <div id="screenHintOverlay" class="screen-hint-overlay">Подключение к экрану ПК...</div>
           </div>
+
+          <div id="screenTouchModeBar" class="screen-touch-bar">
+            <span class="timer-caption">Управление</span>
+            <div class="segmented screen-mode-switch" role="group" aria-label="Режим касания экрана">
+              <button type="button" class="seg-btn is-active" data-screen-touch="cursor" aria-pressed="true">🖱 Курсор</button>
+              <button type="button" class="seg-btn" data-screen-touch="tap" aria-pressed="false">👆 Тап в точку</button>
+            </div>
+          </div>
         </div>
 
         <div class="mouse-buttons">
           <button type="button" class="btn btn-surface" data-click="left">ЛКМ</button>
+          <button type="button" class="btn btn-surface" data-click="double" aria-label="Двойной клик">2×</button>
           <button id="dragLockBtn" type="button" class="btn btn-subtle" aria-pressed="false">Зажать ЛКМ</button>
           <button type="button" class="btn btn-surface" data-click="right">ПКМ</button>
         </div>
@@ -458,11 +469,18 @@
   <dialog id="screenDialog" class="screen-dialog" closedby="any" aria-labelledby="screenDialogTitle">
     <form method="dialog" class="screen-dialog-sheet">
       <div class="screen-dialog-bar">
-        <h2 id="screenDialogTitle" class="section-caption">Экран ПК</h2>
+        <span id="screenDialogTitle" class="sr-only">Экран компьютера во весь экран</span>
         <div id="screenFullMonitors" class="segmented screen-monitors" role="group" aria-label="Монитор" hidden></div>
+        <div class="segmented screen-mode-switch" role="group" aria-label="Режим касания экрана">
+          <button type="button" class="seg-btn is-active" data-screen-touch="cursor" aria-pressed="true">🖱 Курсор</button>
+          <button type="button" class="seg-btn" data-screen-touch="tap" aria-pressed="false">👆 Тап</button>
+        </div>
         <div class="screen-dialog-actions">
           <button id="screenFullZoomResetBtn" type="button" class="btn btn-subtle btn-compact" hidden>1×</button>
-          <button id="screenFullRightBtn" type="button" class="btn btn-surface btn-compact">ПКМ</button>
+          <button id="screenRotateBtn" type="button" class="btn btn-subtle btn-compact" aria-pressed="false" aria-label="Повернуть экран на 90 градусов">↻ 90°</button>
+          <button id="screenFullLeftBtn" type="button" class="btn btn-surface btn-compact" aria-label="Левый клик">ЛКМ</button>
+          <button id="screenFullDoubleBtn" type="button" class="btn btn-surface btn-compact" aria-label="Двойной клик">2×</button>
+          <button id="screenFullRightBtn" type="button" class="btn btn-surface btn-compact" aria-label="Правый клик">ПКМ</button>
           <button type="submit" value="close" class="btn btn-subtle btn-compact" aria-label="Закрыть полный экран">✕</button>
         </div>
       </div>

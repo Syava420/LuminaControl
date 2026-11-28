@@ -621,8 +621,12 @@
 
   .mouse-buttons {
     display: grid;
-    grid-template-columns: 1fr 1.2fr 1fr;
-    gap: 8px;
+    grid-template-columns: 1fr 0.78fr 1.32fr 1fr;
+    gap: 6px;
+  }
+
+  .mouse-buttons .btn {
+    padding-inline: 6px;
   }
 
   .live-row {
@@ -1300,6 +1304,28 @@
 
   .screen-inline-wrap {
     display: grid;
+    gap: 10px;
+  }
+
+  .screen-touch-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .screen-mode-switch .seg-btn {
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+
+  .sr-only {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .screen-stage {
@@ -1313,6 +1339,30 @@
     background: #0d0f12;
     touch-action: none;
     user-select: none;
+  }
+
+  .screen-rotator {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    inline-size: var(--rot-w, 100%);
+    block-size: var(--rot-h, 100%);
+    translate: -50% -50%;
+    rotate: 0deg;
+    transform-origin: 50% 50%;
+  }
+
+  .screen-stage[data-rotated] .screen-rotator {
+    rotate: 90deg;
+  }
+
+  @supports not (rotate: 90deg) {
+    .screen-rotator {
+      transform: translate(-50%, -50%) rotate(0deg);
+    }
+    .screen-stage[data-rotated] .screen-rotator {
+      transform: translate(-50%, -50%) rotate(90deg);
+    }
   }
 
   .screen-canvas-wrap {
@@ -1377,31 +1427,39 @@
   }
 
   dialog.screen-dialog {
-    inline-size: min(96dvw, 960px);
-    max-inline-size: 96dvw;
-    block-size: min(88dvh, 720px);
-    max-block-size: 92dvh;
+    box-sizing: border-box;
+    margin: 0;
+    inset: 0;
+    inline-size: 100dvw;
+    max-inline-size: 100dvw;
+    block-size: 100dvh;
+    max-block-size: 100dvh;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+    background: #08090b;
   }
 
   .screen-dialog-sheet {
+    box-sizing: border-box;
     block-size: 100%;
-    padding: 12px;
+    padding: max(6px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) max(6px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
-    gap: 10px;
+    gap: 6px;
   }
 
   .screen-dialog-bar {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
   }
 
   .screen-dialog-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     margin-inline-start: auto;
   }
 
@@ -1414,6 +1472,13 @@
     min-block-size: 0;
     block-size: 100%;
     aspect-ratio: auto;
+    border-radius: 8px;
+  }
+
+  .screen-rotate-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: #e0e7ff;
   }
 }
 

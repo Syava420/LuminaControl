@@ -1,6 +1,6 @@
-import { attachDialogLightDismissFallback } from './settings.js';
+import { createScreenViewport } from './screen-view.js';
 
-const SINGLE_TAP_WINDOW_MS = 180;
+const DOUBLE_TAP_GAP_MS = 250;
 const LONG_PRESS_RIGHT_MS = 380;
 
 export function initScreenView({
@@ -12,61 +12,31 @@ export function initScreenView({
   onModeChange
 }) {
   const modeBtns = document.querySelectorAll('[data-pad-view]');
+  const touchModeBtns = document.querySelectorAll('[data-screen-touch]');
   const touchpadEl = document.getElementById('touchpad');
   const screenToolbar = document.getElementById('screenToolbar');
   const screenInlineWrap = document.getElementById('screenInlineWrap');
-  const screenStage = document.getElementById('screenStage');
-  const screenCanvasWrap = document.getElementById('screenCanvasWrap');
-  const screenCanvas = document.getElementById('screenCanvas');
-  const screenBadge = document.getElementById('screenBadge');
-  const screenHint = document.getElementById('screenHintOverlay');
   const screenMonitorTabs = document.getElementById('screenMonitorTabs');
-  const screenZoomResetBtn = document.getElementById('screenZoomResetBtn');
-  const screenExpandBtn = document.getElementById('screenExpandBtn');
-  const screenRipple = document.getElementById('screenClickRipple');
-
-  const screenDialog = document.getElementById('screenDialog');
-  const screenFullHost = document.getElementById('screenFullHost');
   const screenFullMonitors = document.getElementById('screenFullMonitors');
-  const screenFullZoomResetBtn = document.getElementById('screenFullZoomResetBtn');
-  const screenFullRightBtn = document.getElementById('screenFullRightBtn');
-
-  const ctx = screenCanvas?.getContext('2d', { alpha: false });
 
   let isScreenMode = false;
+  let touchMode = 'cursor'; // 'cursor' (relative touchpad over screen) | 'tap' (direct coordinate click)
   let isInputTabVisible = false;
-  let isFullscreen = false;
   let selectedMonitor = 0;
   let displays = [];
 
-  let imgWidth = 960;
-  let imgHeight = 600;
-  let fitW = 320;
-  let fitH = 200;
-  let baseX = 0;
-  let baseY = 0;
-  let zoom = 1;
-  let panX = 0;
-  let panY = 0;
-
-  let decoding = false;
-  let pendingBlob = null;
-  let hasDrawnFrame = false;
-
-  let badgeTimer = null;
-  let rippleTimer = null;
   let longPressTimer = null;
   let pendingClickTimer = null;
 
   const activePointers = new Map();
-  let startX = 0;
-  let startY = 0;
   let startTime = 0;
   let movedDist = 0;
   let hadMultiTouch = false;
   let longPressFired = false;
-  let lastTapAt = 0;
-  let lastTapPoint = { x: 0, y: 0 };
+  let isDoubleTapPending = false;
+  let lastTapUpAt = 0;
+  let lastTapUpClient = { x: 0, y: 0 };
+  let lastTapNorm = null;
 
   let prevMid = null;
   let prevPinchDist = 0;
@@ -74,114 +44,35 @@ export function initScreenView({
   let accumMoveX = 0;
   let accumMoveY = 0;
   let accumScroll = 0;
+  let lastTapMoveSentAt = 0;
 
-  function clamp(val, min, max) {
-    return Math.min(max, Math.max(min, val));
+  function sendScreenMouseAt(norm, action) {
+    if (!norm) return;
+    sendReliable(
+      { type: 'mouse_at', monitor: selectedMonitor, x: norm.x, y: norm.y, action },
+      '/api/input/mouse-at',
+      { monitor: selectedMonitor, x: norm.x, y: norm.y, action }
+    ).catch(() => {});
   }
 
-  function showBadge(text, sticky = false) {
-    if (!screenBadge) return;
-    clearTimeout(badgeTimer);
-    if (!text) {
-      screenBadge.hidden = true;
-      return;
-    }
-    screenBadge.textContent = text;
-    screenBadge.hidden = false;
-    if (!sticky) {
-      badgeTimer = setTimeout(() => {
-        screenBadge.hidden = true;
-      }, 1050);
-    }
+  function sendMouseClick(button) {
+    sendReliable(
+      { type: 'mouse_click', button },
+      '/api/input/mouse',
+      { kind: 'click', button }
+    ).catch(() => {});
   }
 
-  function showRipple(clientX, clientY) {
-    if (!screenRipple || !screenStage) return;
-    const stRect = screenStage.getBoundingClientRect();
-    screenRipple.style.setProperty('--rx', `${clientX - stRect.left}px`);
-    screenRipple.style.setProperty('--ry', `${clientY - stRect.top}px`);
-    screenRipple.classList.remove('is-pop');
-    void screenRipple.offsetWidth;
-    screenRipple.classList.add('is-pop');
-    clearTimeout(rippleTimer);
-    rippleTimer = setTimeout(() => {
-      screenRipple.classList.remove('is-pop');
-    }, 360);
-  }
-
-  function applyTransformVars() {
-    if (!screenCanvasWrap) return;
-    screenCanvasWrap.style.setProperty('--base-x', `${baseX}px`);
-    screenCanvasWrap.style.setProperty('--base-y', `${baseY}px`);
-    screenCanvasWrap.style.setProperty('--fit-w', `${fitW}px`);
-    screenCanvasWrap.style.setProperty('--fit-h', `${fitH}px`);
-    screenCanvasWrap.style.setProperty('--pan-x', `${panX}px`);
-    screenCanvasWrap.style.setProperty('--pan-y', `${panY}px`);
-    screenCanvasWrap.style.setProperty('--screen-zoom', String(zoom));
-
-    const zoomed = zoom > 1.05;
-    if (screenZoomResetBtn) {
-      screenZoomResetBtn.hidden = !zoomed || isFullscreen;
-      screenZoomResetBtn.textContent = `${zoom.toFixed(1)}×`;
-    }
-    if (screenFullZoomResetBtn) {
-      screenFullZoomResetBtn.hidden = !zoomed;
-      screenFullZoomResetBtn.textContent = `1× (${zoom.toFixed(1)}×)`;
-    }
-  }
-
-  function clampPan() {
-    if (!screenStage) return;
-    const stageW = screenStage.clientWidth;
-    const stageH = screenStage.clientHeight;
-    if (stageW <= 0 || stageH <= 0) return;
-
-    const scaledW = fitW * zoom;
-    const scaledH = fitH * zoom;
-
-    if (scaledW <= stageW) {
-      panX = (stageW - scaledW) / 2 - baseX;
-    } else {
-      const minPanX = stageW - scaledW - baseX;
-      const maxPanX = -baseX;
-      panX = clamp(panX, minPanX, maxPanX);
-    }
-
-    if (scaledH <= stageH) {
-      panY = (stageH - scaledH) / 2 - baseY;
-    } else {
-      const minPanY = stageH - scaledH - baseY;
-      const maxPanY = -baseY;
-      panY = clamp(panY, minPanY, maxPanY);
-    }
-    applyTransformVars();
-  }
-
-  function layoutFit() {
-    if (!screenStage) return;
-    const stageW = screenStage.clientWidth;
-    const stageH = screenStage.clientHeight;
-    if (stageW <= 0 || stageH <= 0) return;
-
-    const scale = Math.min(stageW / imgWidth, stageH / imgHeight);
-    fitW = Math.max(1, imgWidth * scale);
-    fitH = Math.max(1, imgHeight * scale);
-    baseX = (stageW - fitW) / 2;
-    baseY = (stageH - fitH) / 2;
-    clampPan();
-  }
-
-  function resetZoom() {
-    zoom = 1;
-    panX = 0;
-    panY = 0;
-    clampPan();
-  }
+  const viewport = createScreenViewport({
+    haptic,
+    onStreamParamChange: () => syncStreamState(),
+    onQuickMouseClick: (btn) => sendMouseClick(btn)
+  });
 
   function shouldStream() {
     return isScreenMode &&
       document.visibilityState === 'visible' &&
-      (isInputTabVisible || isFullscreen);
+      (isInputTabVisible || viewport.isFullscreen());
   }
 
   function syncStreamState() {
@@ -194,8 +85,17 @@ export function initScreenView({
       type: 'screen_stream',
       enabled: true,
       monitor: selectedMonitor,
-      width: isFullscreen ? 1280 : 960,
-      quality: 62
+      width: viewport.isFullscreen() ? 1280 : 960,
+      quality: 58
+    });
+  }
+
+  function setTouchMode(nextMode) {
+    touchMode = nextMode === 'tap' ? 'tap' : 'cursor';
+    touchModeBtns.forEach(btn => {
+      const active = btn.dataset.screenTouch === touchMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
   }
 
@@ -218,12 +118,8 @@ export function initScreenView({
         haptic();
         if (selectedMonitor !== idx) {
           selectedMonitor = idx;
-          hasDrawnFrame = false;
-          if (screenHint) {
-            screenHint.textContent = `Переключение на ${btn.textContent}...`;
-            screenHint.hidden = false;
-          }
-          resetZoom();
+          viewport.setHint(`Переключение на ${btn.textContent}...`);
+          viewport.resetZoom();
           syncDisplaysUi();
           syncStreamState();
         }
@@ -258,50 +154,21 @@ export function initScreenView({
     onModeChange?.(isScreenMode);
 
     if (isScreenMode) {
-      hasDrawnFrame = false;
-      if (screenHint) {
-        screenHint.textContent = 'Подключение к экрану ПК...';
-        screenHint.hidden = false;
-      }
-      resetZoom();
-      requestAnimationFrame(layoutFit);
+      viewport.setHint('Подключение к экрану ПК...');
+      viewport.resetZoom();
+      requestAnimationFrame(() => viewport.layoutFit());
     }
     syncStreamState();
-  }
-
-  function resolveNormFromClient(clientX, clientY) {
-    if (!screenCanvas) return null;
-    const rect = screenCanvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    if (clientX < rect.left - 10 || clientX > rect.right + 10 ||
-        clientY < rect.top - 10 || clientY > rect.bottom + 10) {
-      return null;
-    }
-    return {
-      x: clamp((clientX - rect.left) / rect.width, 0, 1),
-      y: clamp((clientY - rect.top) / rect.height, 0, 1)
-    };
-  }
-
-  function sendScreenMouseAt(norm, action) {
-    if (!norm) return;
-    sendReliable(
-      { type: 'mouse_at', monitor: selectedMonitor, x: norm.x, y: norm.y, action },
-      '/api/input/mouse-at',
-      { monitor: selectedMonitor, x: norm.x, y: norm.y, action }
-    ).catch(() => {});
   }
 
   function getPointerPairMetrics() {
     const pts = [...activePointers.values()];
     if (pts.length < 2) return null;
-    const dx = pts[1].x - pts[0].x;
-    const dy = pts[1].y - pts[0].y;
-    const stRect = screenStage.getBoundingClientRect();
+    const rotMid = viewport.toRotPoint((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
     return {
-      dist: Math.hypot(dx, dy),
-      midX: (pts[0].x + pts[1].x) / 2 - stRect.left,
-      midY: (pts[0].y + pts[1].y) / 2 - stRect.top
+      dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
+      midX: rotMid.x,
+      midY: rotMid.y
     };
   }
 
@@ -310,18 +177,20 @@ export function initScreenView({
     clearTimeout(pendingClickTimer);
     longPressTimer = null;
     pendingClickTimer = null;
+    isDoubleTapPending = false;
   }
 
-  screenStage?.addEventListener('pointerdown', (e) => {
+  const stage = viewport.screenStage;
+
+  stage?.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
     ensureAlive();
-    screenStage.setPointerCapture(e.pointerId);
+    stage.setPointerCapture(e.pointerId);
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointers.size === 1) {
-      startX = e.clientX;
-      startY = e.clientY;
-      startTime = performance.now();
+      const now = performance.now();
+      startTime = now;
       movedDist = 0;
       hadMultiTouch = false;
       longPressFired = false;
@@ -329,23 +198,36 @@ export function initScreenView({
       accumMoveY = 0;
       accumScroll = 0;
 
+      const closeToLast = Math.hypot(e.clientX - lastTapUpClient.x, e.clientY - lastTapUpClient.y) < 38;
+      if (pendingClickTimer && (now - lastTapUpAt <= DOUBLE_TAP_GAP_MS) && closeToLast) {
+        clearTimeout(pendingClickTimer);
+        pendingClickTimer = null;
+        isDoubleTapPending = true;
+      } else {
+        isDoubleTapPending = false;
+      }
+
       clearTimeout(longPressTimer);
       longPressTimer = setTimeout(() => {
-        if (activePointers.size === 1 && movedDist < 8 && !hadMultiTouch) {
-          const norm = resolveNormFromClient(e.clientX, e.clientY);
-          if (norm) {
-            longPressFired = true;
-            haptic();
-            showBadge('ПКМ');
-            showRipple(e.clientX, e.clientY);
-            sendScreenMouseAt(norm, 'right');
+        if (activePointers.size === 1 && movedDist < 10 && !hadMultiTouch) {
+          longPressFired = true;
+          clearTimeout(pendingClickTimer);
+          pendingClickTimer = null;
+          isDoubleTapPending = false;
+          haptic();
+          viewport.showBadge('ПКМ');
+          viewport.showRipple(e.clientX, e.clientY);
+          if (touchMode === 'tap') {
+            const norm = viewport.resolveNormFromClient(e.clientX, e.clientY);
+            if (norm) sendScreenMouseAt(norm, 'right');
+          } else {
+            sendMouseClick('right');
           }
         }
       }, LONG_PRESS_RIGHT_MS);
     } else {
       hadMultiTouch = true;
-      clearTimeout(longPressTimer);
-      clearTimeout(pendingClickTimer);
+      cancelTimers();
       const metrics = getPointerPairMetrics();
       if (metrics) {
         startPinchDist = metrics.dist;
@@ -355,7 +237,7 @@ export function initScreenView({
     }
   });
 
-  screenStage?.addEventListener('pointermove', (e) => {
+  stage?.addEventListener('pointermove', (e) => {
     const prev = activePointers.get(e.pointerId);
     if (!prev) return;
 
@@ -365,20 +247,33 @@ export function initScreenView({
 
     if (activePointers.size === 1 && !hadMultiTouch) {
       movedDist += Math.hypot(stepDx, stepDy);
-      if (movedDist >= 8) {
-        clearTimeout(longPressTimer);
-      }
+      if (movedDist >= 10) clearTimeout(longPressTimer);
       if (longPressFired) return;
 
-      if (zoom > 1.05) {
-        panX += stepDx;
-        panY += stepDy;
-        clampPan();
-      } else if (movedDist >= 5) {
+      const rotStep = viewport.toRotDelta(stepDx, stepDy);
+      if (touchMode === 'tap') {
+        if (viewport.getZoom() > 1.05) {
+          viewport.panByRotDelta(rotStep.x, rotStep.y);
+        } else if (movedDist >= 6) {
+          const now = performance.now();
+          if (now - lastTapMoveSentAt >= 32) {
+            const norm = viewport.resolveNormFromClient(e.clientX, e.clientY);
+            if (norm) {
+              lastTapMoveSentAt = now;
+              sendWs({ type: 'mouse_at', monitor: selectedMonitor, x: norm.x, y: norm.y, action: 'move' });
+            }
+          }
+        }
+        return;
+      }
+
+      if (movedDist >= 4) {
         const prefs = getPrefs();
-        const factor = 1.05 * prefs.sensitivity;
-        accumMoveX += stepDx * factor;
-        accumMoveY += stepDy * factor;
+        const speed = Math.hypot(rotStep.x, rotStep.y);
+        const accel = speed > 10 ? 1.55 : speed > 4 ? 1.2 : 0.95;
+        const factor = accel * prefs.sensitivity;
+        accumMoveX += rotStep.x * factor;
+        accumMoveY += rotStep.y * factor;
         const sendDx = Math.trunc(accumMoveX);
         const sendDy = Math.trunc(accumMoveY);
         if (sendDx !== 0 || sendDy !== 0) {
@@ -397,7 +292,7 @@ export function initScreenView({
       const midDx = metrics.midX - prevMid.x;
       const midDy = metrics.midY - prevMid.y;
 
-      if (zoom <= 1.04 && Math.abs(metrics.dist - startPinchDist) < 16 && Math.abs(midDy) > Math.abs(midDx) * 1.3) {
+      if (viewport.getZoom() <= 1.04 && Math.abs(metrics.dist - startPinchDist) < 16 && Math.abs(midDy) > Math.abs(midDx) * 1.3) {
         const direction = getPrefs().invertScroll ? -1 : 1;
         accumScroll += midDy * 4.5 * direction;
         const wheel = Math.trunc(accumScroll);
@@ -405,20 +300,9 @@ export function initScreenView({
           accumScroll -= wheel;
           sendWs({ type: 'mouse_scroll', delta: wheel });
         }
-      } else if (prevPinchDist > 8) {
-        const nextZoom = clamp(zoom * (metrics.dist / prevPinchDist), 1, 4);
-        if (nextZoom <= 1.03) {
-          zoom = 1;
-          panX = 0;
-          panY = 0;
-        } else {
-          const contentX = (metrics.midX - baseX - panX) / zoom;
-          const contentY = (metrics.midY - baseY - panY) / zoom;
-          zoom = nextZoom;
-          panX = metrics.midX - baseX - contentX * zoom + midDx;
-          panY = metrics.midY - baseY - contentY * zoom + midDy;
-        }
-        clampPan();
+      } else if (prevPinchDist > 6) {
+        const ratio = prevPinchDist > 8 ? metrics.dist / prevPinchDist : 1;
+        viewport.applyPinchAndPan(metrics.midX, metrics.midY, midDx, midDy, ratio);
       }
 
       prevPinchDist = metrics.dist;
@@ -443,41 +327,52 @@ export function initScreenView({
     prevMid = null;
 
     if (e.type === 'pointercancel' || hadMultiTouch || longPressFired) {
+      isDoubleTapPending = false;
       return;
     }
 
     const elapsed = performance.now() - startTime;
-    if (elapsed < 260 && movedDist < 10) {
-      const norm = resolveNormFromClient(e.clientX, e.clientY);
-      if (!norm) return;
-
-      const now = performance.now();
-      const closeToLast = Math.hypot(e.clientX - lastTapPoint.x, e.clientY - lastTapPoint.y) < 18;
-      if (now - lastTapAt <= SINGLE_TAP_WINDOW_MS && closeToLast && pendingClickTimer) {
-        clearTimeout(pendingClickTimer);
-        pendingClickTimer = null;
-        lastTapAt = 0;
+    const maxJitter = isDoubleTapPending ? 18 : 12;
+    if (elapsed < 280 && movedDist < maxJitter) {
+      if (isDoubleTapPending) {
+        isDoubleTapPending = false;
         haptic();
-        showBadge('2× Клик');
-        showRipple(e.clientX, e.clientY);
-        sendScreenMouseAt(norm, 'double');
+        viewport.showBadge('2× Клик');
+        viewport.showRipple(e.clientX, e.clientY);
+        if (touchMode === 'tap') {
+          sendScreenMouseAt(lastTapNorm || viewport.resolveNormFromClient(e.clientX, e.clientY), 'double');
+        } else {
+          sendMouseClick('double');
+        }
+        lastTapNorm = null;
         return;
       }
 
-      lastTapAt = now;
-      lastTapPoint = { x: e.clientX, y: e.clientY };
+      const tapNorm = touchMode === 'tap' ? viewport.resolveNormFromClient(e.clientX, e.clientY) : null;
+      if (touchMode === 'tap' && !tapNorm) return;
+
+      lastTapUpAt = performance.now();
+      lastTapUpClient = { x: e.clientX, y: e.clientY };
+      lastTapNorm = tapNorm;
+
       clearTimeout(pendingClickTimer);
       pendingClickTimer = setTimeout(() => {
         pendingClickTimer = null;
         haptic();
-        showRipple(e.clientX, e.clientY);
-        sendScreenMouseAt(norm, 'click');
-      }, SINGLE_TAP_WINDOW_MS);
+        viewport.showRipple(lastTapUpClient.x, lastTapUpClient.y);
+        if (touchMode === 'tap') {
+          sendScreenMouseAt(tapNorm, 'click');
+        } else {
+          sendMouseClick('left');
+        }
+      }, DOUBLE_TAP_GAP_MS);
+    } else {
+      isDoubleTapPending = false;
     }
   }
 
-  screenStage?.addEventListener('pointerup', finishPointer);
-  screenStage?.addEventListener('pointercancel', finishPointer);
+  stage?.addEventListener('pointerup', finishPointer);
+  stage?.addEventListener('pointercancel', finishPointer);
 
   modeBtns.forEach(btn => {
     btn.addEventListener('click', () => {
@@ -486,77 +381,12 @@ export function initScreenView({
     });
   });
 
-  screenZoomResetBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    haptic();
-    resetZoom();
+  touchModeBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      haptic();
+      setTouchMode(btn.dataset.screenTouch);
+    });
   });
-
-  screenFullZoomResetBtn?.addEventListener('click', () => {
-    haptic();
-    resetZoom();
-  });
-
-  screenFullRightBtn?.addEventListener('click', () => {
-    haptic();
-    sendReliable({ type: 'mouse_click', button: 'right' }, '/api/input/mouse', { kind: 'click', button: 'right' }).catch(() => {});
-  });
-
-  screenExpandBtn?.addEventListener('click', () => {
-    if (!screenDialog || !screenFullHost || !screenStage) return;
-    haptic();
-    isFullscreen = true;
-    screenFullHost.appendChild(screenStage);
-    screenDialog.showModal();
-    resetZoom();
-    requestAnimationFrame(layoutFit);
-    syncStreamState();
-  });
-
-  screenDialog?.addEventListener('close', () => {
-    screenDialog.returnValue = '';
-    isFullscreen = false;
-    if (screenInlineWrap && screenStage && screenStage.parentElement !== screenInlineWrap) {
-      screenInlineWrap.appendChild(screenStage);
-    }
-    resetZoom();
-    requestAnimationFrame(layoutFit);
-    syncStreamState();
-  });
-  attachDialogLightDismissFallback(screenDialog);
-
-  if (typeof ResizeObserver === 'function' && screenStage) {
-    new ResizeObserver(() => layoutFit()).observe(screenStage);
-  }
-
-  async function processDecodeQueue() {
-    if (decoding || !pendingBlob || !ctx) return;
-    decoding = true;
-    const blob = pendingBlob;
-    pendingBlob = null;
-    try {
-      const bitmap = await createImageBitmap(blob);
-      if (screenCanvas.width !== bitmap.width || screenCanvas.height !== bitmap.height) {
-        screenCanvas.width = bitmap.width;
-        screenCanvas.height = bitmap.height;
-        imgWidth = bitmap.width;
-        imgHeight = bitmap.height;
-        screenStage?.style.setProperty('--stage-aspect', `${bitmap.width} / ${bitmap.height}`);
-        layoutFit();
-      }
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      if (!hasDrawnFrame) {
-        hasDrawnFrame = true;
-        if (screenHint) screenHint.hidden = true;
-      }
-    } catch {
-      // Ignore malformed/aborted intermediate frames
-    } finally {
-      decoding = false;
-      if (pendingBlob) processDecodeQueue();
-    }
-  }
 
   function handleBinaryFrame(buffer) {
     if (!(buffer instanceof ArrayBuffer) || buffer.byteLength <= 8) return;
@@ -567,59 +397,37 @@ export function initScreenView({
 
     const frameMonitor = bytes[4];
     const count = bytes[5];
-    if (count !== displays.length) {
-      // Wait for screen_displays JSON sync, or keep selectedMonitor bounded
-      if (selectedMonitor >= count) selectedMonitor = Math.max(0, count - 1);
+    if (count !== displays.length && selectedMonitor >= count) {
+      selectedMonitor = Math.max(0, count - 1);
     }
     if (frameMonitor !== selectedMonitor && count > selectedMonitor) {
       return;
     }
 
-    pendingBlob = new Blob([bytes.subarray(8)], { type: 'image/jpeg' });
-    processDecodeQueue();
-  }
-
-  function setDisplays(nextDisplays) {
-    displays = Array.isArray(nextDisplays) ? nextDisplays : [];
-    syncDisplaysUi();
-  }
-
-  function handleScreenError(message) {
-    if (!screenHint) return;
-    if (!message) {
-      if (hasDrawnFrame) screenHint.hidden = true;
-      return;
-    }
-    screenHint.textContent = message;
-    screenHint.hidden = false;
-  }
-
-  function setInputTabActive(active) {
-    isInputTabVisible = Boolean(active);
-    if (!isInputTabVisible) cancelTimers();
-    syncStreamState();
-  }
-
-  function handleVisibilityChange() {
-    if (document.visibilityState !== 'visible') {
-      cancelTimers();
-      sendWs({ type: 'screen_stream', enabled: false });
-    } else {
-      syncStreamState();
-    }
-  }
-
-  function onSocketConnected() {
-    syncStreamState();
+    viewport.enqueueJpegSlice(bytes.subarray(8));
   }
 
   return {
     handleBinaryFrame,
-    setDisplays,
-    handleScreenError,
-    setInputTabActive,
-    handleVisibilityChange,
-    onSocketConnected,
+    setDisplays: (nextDisplays) => {
+      displays = Array.isArray(nextDisplays) ? nextDisplays : [];
+      syncDisplaysUi();
+    },
+    handleScreenError: (msg) => viewport.handleScreenError(msg),
+    setInputTabActive: (active) => {
+      isInputTabVisible = Boolean(active);
+      if (!isInputTabVisible) cancelTimers();
+      syncStreamState();
+    },
+    handleVisibilityChange: () => {
+      if (document.visibilityState !== 'visible') {
+        cancelTimers();
+        sendWs({ type: 'screen_stream', enabled: false });
+      } else {
+        syncStreamState();
+      }
+    },
+    onSocketConnected: () => syncStreamState(),
     isScreenModeActive: () => isScreenMode
   };
 }

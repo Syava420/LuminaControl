@@ -136,6 +136,7 @@ public sealed class RemoteManager : IDisposable
         if (e.Mode == PowerModes.Resume)
         {
             Logger.Log("RemoteManager: system resumed from sleep, verifying server and monitors...");
+            ScreenMirrorController.InvalidateDisplayCache();
             DisplayGamma.ReapplyAll();
             Interlocked.Exchange(ref _topologyMismatchRetries, 0);
             ScheduleRecoveryRefresh(1200);
@@ -146,6 +147,7 @@ public sealed class RemoteManager : IDisposable
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
         Logger.Log("RemoteManager: display settings changed, scheduling monitor refresh...");
+        ScreenMirrorController.InvalidateDisplayCache();
         lock (_snapshotLock)
         {
             _topologyMismatchRetries = 0;

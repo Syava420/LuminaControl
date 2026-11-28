@@ -37,16 +37,36 @@ public static class ScreenMirrorController
     private const int EnumCurrentSettings = -1;
     private const uint CursorShowing = 0x00000001;
     private const uint MonitorInfoPrimary = 1;
+    private const int StretchHalftone = 4;
+    private const uint SrcCopy = 0x00CC0020;
 
     private static readonly Lazy<ImageCodecInfo?> JpegCodec = new(() =>
         ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid));
+
+    private static readonly object CacheSync = new();
+    private static List<ScreenDisplayDto>? _cachedDisplays;
+    private static int _cachedMonitorCount = -1;
+
+    private static readonly object BufferSync = new();
+    private static Bitmap? _reusableBitmap;
+    private static MemoryStream? _reusableStream;
+    private static byte[]? _reusableRowBuf;
+
+    public static void InvalidateDisplayCache()
+    {
+        lock (CacheSync)
+        {
+            _cachedDisplays = null;
+            _cachedMonitorCount = -1;
+        }
+    }
 
     public static IReadOnlyList<ScreenDisplayDto> GetActiveDisplays()
     {
         IntPtr prevDpi = EnterPerMonitorV2();
         try
         {
-            return EnumeratePhysicalDisplays();
+            return GetOrRefreshDisplays();
         }
         finally
         {
@@ -54,16 +74,12 @@ public static class ScreenMirrorController
         }
     }
 
-    public static bool TryGetVirtualDesktopBounds(out int left, out int top, out int width, out int height)
+    public static bool TryGetCursorPhysicalPosition(out int x, out int y)
     {
         IntPtr prevDpi = EnterPerMonitorV2();
         try
         {
-            left = GetSystemMetrics(76);   // SM_XVIRTUALSCREEN
-            top = GetSystemMetrics(77);    // SM_YVIRTUALSCREEN
-            width = GetSystemMetrics(78);  // SM_CXVIRTUALSCREEN
-            height = GetSystemMetrics(79); // SM_CYVIRTUALSCREEN
-            return width > 0 && height > 0;
+            return TryGetCursorPosition(out x, out y);
         }
         finally
         {
@@ -71,18 +87,13 @@ public static class ScreenMirrorController
         }
     }
 
-    public static bool TryResolvePixelPoint(int monitorIndex, double normX, double normY, out int pixelX, out int pixelY, out int virtualLeft, out int virtualTop, out int virtualWidth, out int virtualHeight)
+    public static bool TryResolvePixelPoint(int monitorIndex, double normX, double normY, out int pixelX, out int pixelY)
     {
         IntPtr prevDpi = EnterPerMonitorV2();
         try
         {
-            var displays = EnumeratePhysicalDisplays();
-            virtualLeft = GetSystemMetrics(76);
-            virtualTop = GetSystemMetrics(77);
-            virtualWidth = GetSystemMetrics(78);
-            virtualHeight = GetSystemMetrics(79);
-
-            if (displays.Count == 0 || virtualWidth <= 0 || virtualHeight <= 0)
+            var displays = GetOrRefreshDisplays();
+            if (displays.Count == 0)
             {
                 pixelX = 0;
                 pixelY = 0;
@@ -114,7 +125,7 @@ public static class ScreenMirrorController
         IntPtr prevDpi = EnterPerMonitorV2();
         try
         {
-            var displays = EnumeratePhysicalDisplays();
+            var displays = GetOrRefreshDisplays();
             if (displays.Count == 0)
             {
                 return new ScreenCaptureFrame { Error = "Активные экраны не найдены." };
@@ -128,45 +139,72 @@ public static class ScreenMirrorController
             int outW = Math.Min(display.Width, safeMaxWidth);
             int outH = Math.Max(1, (int)Math.Round(display.Height * (outW / (double)display.Width)));
 
-            using var rawBitmap = new Bitmap(display.Width, display.Height, PixelFormat.Format32bppRgb);
-            using (var rawGraphics = Graphics.FromImage(rawBitmap))
+            lock (BufferSync)
             {
-                rawGraphics.CopyFromScreen(
-                    display.Left,
-                    display.Top,
-                    0,
-                    0,
-                    new Size(display.Width, display.Height),
-                    CopyPixelOperation.SourceCopy
-                );
-            }
-
-            using var scaled = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
-            using (var g = Graphics.FromImage(scaled))
-            {
-                g.InterpolationMode = InterpolationMode.Bilinear;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.DrawImage(rawBitmap, 0, 0, outW, outH);
-
-                bool cursorVisible = TryGetCursorPosition(out int curX, out int curY);
-                bool cursorOnScreen = cursorVisible &&
-                    curX >= display.Left && curX < display.Left + display.Width &&
-                    curY >= display.Top && curY < display.Top + display.Height;
-
-                float mappedCursorX = cursorOnScreen
-                    ? (float)((curX - display.Left) * (outW / (double)display.Width))
-                    : -100f;
-                float mappedCursorY = cursorOnScreen
-                    ? (float)((curY - display.Top) * (outH / (double)display.Height))
-                    : -100f;
-
-                if (cursorOnScreen)
+                if (_reusableBitmap == null || _reusableBitmap.Width != outW || _reusableBitmap.Height != outH)
                 {
-                    DrawCrispCursor(g, mappedCursorX, mappedCursorY);
+                    _reusableBitmap?.Dispose();
+                    _reusableBitmap = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
                 }
 
-                ulong signature = ComputeBitmapSignature(scaled, cursorOnScreen, (int)mappedCursorX, (int)mappedCursorY);
+                bool cursorVisible;
+                bool cursorOnScreen;
+                float mappedCursorX;
+                float mappedCursorY;
+
+                using (var g = Graphics.FromImage(_reusableBitmap))
+                {
+                    IntPtr screenDc = GetDC(IntPtr.Zero);
+                    if (screenDc == IntPtr.Zero)
+                    {
+                        return new ScreenCaptureFrame { Error = "Экран недоступен (GetDC вернул 0)." };
+                    }
+
+                    IntPtr destDc = IntPtr.Zero;
+                    try
+                    {
+                        destDc = g.GetHdc();
+                        SetStretchBltMode(destDc, StretchHalftone);
+                        SetBrushOrgEx(destDc, 0, 0, IntPtr.Zero);
+
+                        if (!StretchBlt(
+                                destDc, 0, 0, outW, outH,
+                                screenDc, display.Left, display.Top, display.Width, display.Height,
+                                SrcCopy))
+                        {
+                            int err = Marshal.GetLastWin32Error();
+                            throw new Win32Exception(err);
+                        }
+                    }
+                    finally
+                    {
+                        if (destDc != IntPtr.Zero)
+                        {
+                            try { g.ReleaseHdc(destDc); } catch { }
+                        }
+                        ReleaseDC(IntPtr.Zero, screenDc);
+                    }
+
+                    cursorVisible = TryGetCursorPosition(out int curX, out int curY);
+                    cursorOnScreen = cursorVisible &&
+                        curX >= display.Left && curX < display.Left + display.Width &&
+                        curY >= display.Top && curY < display.Top + display.Height;
+
+                    mappedCursorX = cursorOnScreen
+                        ? (float)((curX - display.Left) * (outW / (double)display.Width))
+                        : -100f;
+                    mappedCursorY = cursorOnScreen
+                        ? (float)((curY - display.Top) * (outH / (double)display.Height))
+                        : -100f;
+
+                    if (cursorOnScreen)
+                    {
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        DrawCrispCursor(g, mappedCursorX, mappedCursorY);
+                    }
+                }
+
+                ulong signature = ComputeBitmapSignature(_reusableBitmap, cursorOnScreen, (int)mappedCursorX, (int)mappedCursorY);
                 if (!forceEncode && signature == lastSignature)
                 {
                     return new ScreenCaptureFrame
@@ -184,13 +222,19 @@ public static class ScreenMirrorController
                     return new ScreenCaptureFrame { Error = "JPEG encoder unavailable." };
                 }
 
+                _reusableStream ??= new MemoryStream(64 * 1024);
+                _reusableStream.Position = 0;
+                _reusableStream.SetLength(0);
+
                 using var ep = new EncoderParameters(1);
                 ep.Param[0] = new EncoderParameter(Encoder.Quality, safeQuality);
-                using var ms = new MemoryStream();
-                scaled.Save(ms, codec, ep);
-                byte[] jpeg = ms.ToArray();
+                _reusableBitmap.Save(_reusableStream, codec, ep);
 
-                byte[] packet = new byte[8 + jpeg.Length];
+                int jpegLen = (int)_reusableStream.Length;
+                byte[] jpeg = new byte[jpegLen];
+                Buffer.BlockCopy(_reusableStream.GetBuffer(), 0, jpeg, 0, jpegLen);
+
+                byte[] packet = new byte[8 + jpegLen];
                 packet[0] = (byte)'L';
                 packet[1] = (byte)'S';
                 packet[2] = (byte)'C';
@@ -199,7 +243,7 @@ public static class ScreenMirrorController
                 packet[5] = (byte)Math.Clamp(displays.Count, 1, 255);
                 packet[6] = (byte)(cursorOnScreen ? 1 : 0);
                 packet[7] = 0;
-                Buffer.BlockCopy(jpeg, 0, packet, 8, jpeg.Length);
+                Buffer.BlockCopy(jpeg, 0, packet, 8, jpegLen);
 
                 return new ScreenCaptureFrame
                 {
@@ -226,6 +270,26 @@ public static class ScreenMirrorController
         {
             ExitPerMonitorV2(prevDpi);
         }
+    }
+
+    private static List<ScreenDisplayDto> GetOrRefreshDisplays()
+    {
+        int currentCount = GetSystemMetrics(80); // SM_CMONITORS
+        lock (CacheSync)
+        {
+            if (_cachedDisplays != null && _cachedDisplays.Count > 0 && _cachedMonitorCount == currentCount)
+            {
+                return _cachedDisplays;
+            }
+        }
+
+        List<ScreenDisplayDto> fresh = EnumeratePhysicalDisplays();
+        lock (CacheSync)
+        {
+            _cachedDisplays = fresh;
+            _cachedMonitorCount = currentCount;
+        }
+        return fresh;
     }
 
     private static List<ScreenDisplayDto> EnumeratePhysicalDisplays()
@@ -270,7 +334,6 @@ public static class ScreenMirrorController
 
     private static void DrawCrispCursor(Graphics g, float x, float y)
     {
-        // High-contrast pointer sized cleanly for mobile viewing
         PointF[] arrow =
         [
             new PointF(x, y),
@@ -309,16 +372,19 @@ public static class ScreenMirrorController
         try
         {
             int byteWidth = bmp.Width * 3;
-            byte[] rowBuf = new byte[byteWidth];
-            int stepY = Math.Max(1, bmp.Height / 28);
+            if (_reusableRowBuf == null || _reusableRowBuf.Length < byteWidth)
+            {
+                _reusableRowBuf = new byte[byteWidth];
+            }
 
+            int stepY = Math.Max(1, bmp.Height / 28);
             for (int y = 0; y < bmp.Height; y += stepY)
             {
                 IntPtr rowPtr = IntPtr.Add(data.Scan0, y * data.Stride);
-                Marshal.Copy(rowPtr, rowBuf, 0, byteWidth);
+                Marshal.Copy(rowPtr, _reusableRowBuf, 0, byteWidth);
                 for (int x = 0; x + 2 < byteWidth; x += 69)
                 {
-                    uint pixel = (uint)(rowBuf[x] | (rowBuf[x + 1] << 8) | (rowBuf[x + 2] << 16));
+                    uint pixel = (uint)(_reusableRowBuf[x] | (_reusableRowBuf[x + 1] << 8) | (_reusableRowBuf[x + 2] << 16));
                     hash ^= pixel;
                     hash *= 1099511628211UL;
                 }
@@ -434,4 +500,21 @@ public static class ScreenMirrorController
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll")]
+    private static extern int SetStretchBltMode(IntPtr hdc, int mode);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool SetBrushOrgEx(IntPtr hdc, int x, int y, IntPtr lppt);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool StretchBlt(
+        IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest,
+        IntPtr hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, uint rop);
 }

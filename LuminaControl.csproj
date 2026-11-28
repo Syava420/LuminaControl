@@ -32,6 +32,7 @@
     <EmbeddedResource Include="web\devices.js" />
     <EmbeddedResource Include="web\display.js" />
     <EmbeddedResource Include="web\screen.js" />
+    <EmbeddedResource Include="web\screen-view.js" />
     <EmbeddedResource Include="web\icon-192.png" />
     <EmbeddedResource Include="web\icon-512.png" />
     <EmbeddedResource Include="web\apple-touch-icon.png" />
