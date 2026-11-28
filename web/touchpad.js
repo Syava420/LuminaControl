@@ -1,10 +1,10 @@
 import { attachDialogLightDismissFallback } from './settings.js';
 
-const SINGLE_TAP_WINDOW_MS = 180;
+const SINGLE_TAP_WINDOW_MS = 230;
 const DOUBLE_TAP_HOLD_MS = 220;
 const LONG_PRESS_DRAG_MS = 340;
 
-export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, haptic }) {
+export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, haptic, onDoubleTap }) {
   const touchpad = document.getElementById('touchpad');
   const gestureBadge = document.getElementById('touchpadBadge');
   const dragLockBtn = document.getElementById('dragLockBtn');
@@ -36,6 +36,8 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
   let isDoubleTapCandidate = false;
   let isDragActive = false;
   let heldDragLock = false;
+  let rapidTapCount = 0;
+  let rapidTapDeadline = 0;
 
   function showPadBadge(text, sticky = false) {
     clearTimeout(badgeHideTimer);
@@ -57,8 +59,10 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
   function updateDragVisuals() {
     const dragging = isDragActive || heldDragLock;
     touchpad.classList.toggle('is-dragging', dragging);
-    dragLockBtn.setAttribute('aria-pressed', String(heldDragLock));
-    dragLockBtn.classList.toggle('is-locked', heldDragLock);
+    if (dragLockBtn) {
+      dragLockBtn.setAttribute('aria-pressed', String(heldDragLock));
+      dragLockBtn.classList.toggle('is-locked', heldDragLock);
+    }
     if (dragging) {
       showPadBadge('ЛКМ зажата — тащи', true);
     } else {
@@ -83,6 +87,12 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
   function releaseHeldMouse() {
     cancelHoldTimers();
     cancelPendingSingleClick();
+    activePointers.clear();
+    accumX = 0;
+    accumY = 0;
+    prevCentroid = null;
+    startCentroid = null;
+    touchpad.classList.remove('is-active');
     isDoubleTapCandidate = false;
 
     const wasHeld = isDragActive || heldDragLock;
@@ -96,6 +106,16 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
         '/api/input/mouse',
         { kind: 'up', button: 'left' }
       ).catch(() => {});
+    }
+  }
+
+  function forceUnstickInput(showBadgeLabel = false) {
+    releaseHeldMouse();
+    ensureAlive();
+    sendWs({ type: 'reset_input' });
+    if (showBadgeLabel) {
+      haptic();
+      showPadBadge('Мышь сброшена ✓');
     }
   }
 
@@ -135,15 +155,25 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
     return Math.hypot(p2.x - p1.x, p2.y - p1.y);
   }
 
-  // Prevent tapping the floating help button from triggering touchpad pointer events
-  gesturesHelpBtn.addEventListener('pointerdown', (e) => {
+  // Prevent tapping optional floating button inside touchpad from triggering pointer events
+  gesturesHelpBtn?.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
+  });
+
+  touchpad.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
   });
 
   touchpad.addEventListener('pointerdown', (e) => {
     ensureAlive();
-    touchpad.setPointerCapture(e.pointerId);
+    try { touchpad.setPointerCapture(e.pointerId); } catch {}
     const now = performance.now();
+
+    for (const [pid, info] of activePointers.entries()) {
+      if (now - info.ts > 4000) {
+        activePointers.delete(pid);
+      }
+    }
 
     if (activePointers.size === 0) {
       gestureStartTime = now;
@@ -180,7 +210,7 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
       isDoubleTapCandidate = false;
     }
 
-    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, ts: now });
     maxPointerCount = Math.max(maxPointerCount, activePointers.size);
     prevCentroid = getCentroid();
     startCentroid = { ...prevCentroid };
@@ -195,7 +225,7 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
 
   touchpad.addEventListener('pointermove', (e) => {
     if (!activePointers.has(e.pointerId)) return;
-    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, ts: now });
 
     const c = getCentroid();
     if (!prevCentroid) {
@@ -354,9 +384,28 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
         return;
       }
 
+      if (maxPointerCount === 1) {
+        const nowTap = performance.now();
+        if (nowTap <= rapidTapDeadline) rapidTapCount += 1;
+        else rapidTapCount = 1;
+        rapidTapDeadline = nowTap + 650;
+
+        if (rapidTapCount >= 4) {
+          rapidTapCount = 0;
+          cancelPendingSingleClick();
+          isDoubleTapCandidate = false;
+          forceUnstickInput(true);
+          return;
+        }
+      }
+
       if (isDoubleTapCandidate) {
         isDoubleTapCandidate = false;
         haptic();
+        if (onDoubleTap?.()) {
+          showPadBadge('Pulse');
+          return;
+        }
         showPadBadge('2× Клик');
         sendReliable(
           { type: 'mouse_click', button: 'double' },
@@ -384,8 +433,9 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
 
   touchpad.addEventListener('pointerup', onPointerFinish);
   touchpad.addEventListener('pointercancel', onPointerFinish);
+  touchpad.addEventListener('lostpointercapture', onPointerFinish);
 
-  dragLockBtn.addEventListener('click', () => {
+  dragLockBtn?.addEventListener('click', () => {
     haptic();
     if (heldDragLock) {
       releaseHeldMouse();
@@ -403,7 +453,7 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
   document.querySelectorAll('[data-click]').forEach(btn => {
     btn.addEventListener('click', () => {
       haptic();
-      if (heldDragLock) releaseHeldMouse();
+      forceUnstickInput(false);
       const button = btn.dataset.click;
       sendReliable(
         { type: 'mouse_click', button },
@@ -413,14 +463,14 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
     });
   });
 
-  gesturesHelpBtn.addEventListener('click', () => {
+  gesturesHelpBtn?.addEventListener('click', () => {
     haptic();
-    gesturesDialog.showModal();
+    gesturesDialog?.showModal();
   });
-  gesturesDialog.addEventListener('close', () => {
+  gesturesDialog?.addEventListener('close', () => {
     gesturesDialog.returnValue = '';
   });
-  attachDialogLightDismissFallback(gesturesDialog);
+  if (gesturesDialog) attachDialogLightDismissFallback(gesturesDialog);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') releaseHeldMouse();

@@ -9,126 +9,93 @@ function commonPrefixLen(a, b) {
   return i;
 }
 
-export function initKeyboard({ sendReliable, haptic, showToast }) {
-  const modeBtns = [...document.querySelectorAll('[data-kb-mode]')];
-  const liveBox = document.getElementById('kbLiveBox');
-  const draftBox = document.getElementById('kbDraftBox');
-
-  const liveForm = document.getElementById('liveForm');
-  const liveInput = document.getElementById('liveInput');
-  const livePlaceholder = document.getElementById('livePlaceholder');
-  const liveBackspaceBtn = document.getElementById('liveBackspaceBtn');
-  const liveEnterBtn = document.getElementById('liveEnterBtn');
-
-  const textInput = document.getElementById('textInput');
-  const typeTextBtn = document.getElementById('typeTextBtn');
-  const clipboardBtn = document.getElementById('clipboardBtn');
-  const openUrlBtn = document.getElementById('openUrlBtn');
+function bindLiveInputField({
+  formEl,
+  inputEl,
+  placeholderEl,
+  backspaceBtn,
+  enterBtn,
+  sendDiff,
+  sendEnter,
+  haptic
+}) {
+  if (!inputEl) return { reset: () => {} };
 
   let lastShadow = '';
   let isComposing = false;
   let suppressNextInput = false;
 
   function updatePlaceholder() {
-    livePlaceholder.hidden = lastShadow.length > 0;
+    if (placeholderEl) {
+      placeholderEl.hidden = lastShadow.length > 0;
+    }
   }
 
   function resetLiveAnchor() {
     suppressNextInput = true;
-    liveInput.value = ANCHOR;
+    inputEl.value = ANCHOR;
     try {
-      liveInput.setSelectionRange(1, 1);
+      inputEl.setSelectionRange(1, 1);
     } catch {}
     lastShadow = '';
     updatePlaceholder();
     queueMicrotask(() => { suppressNextInput = false; });
   }
 
-  function pushDiff(erase, text, pressEnter) {
-    if (erase <= 0 && !text && !pressEnter) return;
-    sendReliable(
-      { type: 'diff', erase, text, pressEnter },
-      '/api/input/diff',
-      { erase, text, pressEnter }
-    ).catch(() => {});
-  }
-
-  function pushEnter() {
-    sendReliable({ type: 'key', key: 'enter' }, '/api/input/key', { key: 'enter' }).catch(() => {});
-  }
-
-  modeBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      haptic();
-      const mode = btn.dataset.kbMode;
-      modeBtns.forEach(b => {
-        const active = b === btn;
-        b.classList.toggle('is-active', active);
-        b.setAttribute('aria-pressed', String(active));
-      });
-      liveBox.hidden = mode !== 'live';
-      draftBox.hidden = mode !== 'draft';
-      if (mode === 'live') {
-        resetLiveAnchor();
-        liveInput.focus();
-      }
-    });
-  });
-
-  liveInput.addEventListener('focus', () => {
-    if (!liveInput.value) {
+  inputEl.addEventListener('focus', () => {
+    if (!inputEl.value) {
       resetLiveAnchor();
-    } else if (liveInput.value === ANCHOR) {
-      try { liveInput.setSelectionRange(1, 1); } catch {}
+    } else if (inputEl.value === ANCHOR) {
+      try { inputEl.setSelectionRange(1, 1); } catch {}
     }
   });
 
-  liveInput.addEventListener('compositionstart', () => {
+  inputEl.addEventListener('compositionstart', () => {
     isComposing = true;
   });
 
-  liveInput.addEventListener('compositionend', () => {
+  inputEl.addEventListener('compositionend', () => {
     isComposing = false;
   });
 
-  liveInput.addEventListener('beforeinput', (e) => {
+  inputEl.addEventListener('beforeinput', (e) => {
     if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
       e.preventDefault();
       haptic();
-      pushEnter();
+      sendEnter();
       resetLiveAnchor();
       return;
     }
 
     if (e.inputType === 'deleteContentBackward' && lastShadow.length === 0) {
       e.preventDefault();
-      pushDiff(1, '', false);
+      sendDiff(1, '', false);
       resetLiveAnchor();
     }
   });
 
-  liveInput.addEventListener('keydown', (e) => {
+  inputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       haptic();
-      pushEnter();
+      sendEnter();
       resetLiveAnchor();
       return;
     }
 
     if (e.key === 'Backspace' && lastShadow.length === 0 && !e.isComposing) {
       e.preventDefault();
-      pushDiff(1, '', false);
+      sendDiff(1, '', false);
       resetLiveAnchor();
     }
   });
 
-  liveInput.addEventListener('input', () => {
+  inputEl.addEventListener('input', () => {
     if (suppressNextInput) return;
 
-    const raw = liveInput.value;
+    const raw = inputEl.value;
     if (raw === '' && lastShadow.length === 0) {
-      pushDiff(1, '', false);
+      sendDiff(1, '', false);
       resetLiveAnchor();
       return;
     }
@@ -144,7 +111,7 @@ export function initKeyboard({ sendReliable, haptic, showToast }) {
     const erase = lastShadow.length - prefix;
     const insert = clean.slice(prefix);
 
-    pushDiff(erase, insert, pressEnter);
+    sendDiff(erase, insert, pressEnter);
 
     if (pressEnter) {
       resetLiveAnchor();
@@ -159,40 +126,172 @@ export function initKeyboard({ sendReliable, haptic, showToast }) {
     }
   });
 
-  liveForm.addEventListener('submit', (e) => {
+  formEl?.addEventListener('submit', (e) => {
     e.preventDefault();
     haptic();
-    pushEnter();
+    sendEnter();
     resetLiveAnchor();
   });
 
-  liveBackspaceBtn.addEventListener('click', () => {
+  backspaceBtn?.addEventListener('click', () => {
     haptic();
     if (lastShadow.length > 0) {
       lastShadow = lastShadow.slice(0, -1);
       suppressNextInput = true;
-      liveInput.value = ANCHOR + lastShadow;
+      inputEl.value = ANCHOR + lastShadow;
       updatePlaceholder();
       queueMicrotask(() => { suppressNextInput = false; });
     }
-    pushDiff(1, '', false);
+    sendDiff(1, '', false);
   });
 
-  liveEnterBtn.addEventListener('click', () => {
+  enterBtn?.addEventListener('click', () => {
     haptic();
-    pushEnter();
+    sendEnter();
     resetLiveAnchor();
   });
 
-  // Draft / Paste mode
+  resetLiveAnchor();
+  return { reset: resetLiveAnchor };
+}
+
+export function initKeyboard({ sendReliable, haptic, showToast }) {
+  const kbDrawer = document.getElementById('kbDrawer');
+  const kbToggleBtn = document.getElementById('kbToggleBtn');
+  const kbCloseBtn = document.getElementById('kbCloseBtn');
+  const modeBtns = [...document.querySelectorAll('[data-kb-mode]')];
+  const liveBox = document.getElementById('kbLiveBox');
+  const draftBox = document.getElementById('kbDraftBox');
+
+  const liveInput = document.getElementById('liveInput');
+  const textInput = document.getElementById('textInput');
+  const typeTextBtn = document.getElementById('typeTextBtn');
+  const clipboardBtn = document.getElementById('clipboardBtn');
+  const openUrlBtn = document.getElementById('openUrlBtn');
+
+  const screenKbBtn = document.getElementById('screenFullKbBtn');
+  const screenKbBar = document.getElementById('screenKbBar');
+  const screenKbCloseBtn = document.getElementById('screenKbCloseBtn');
+  const screenLiveInput = document.getElementById('screenLiveInput');
+
+  function sendDiff(erase, text, pressEnter) {
+    if (erase <= 0 && !text && !pressEnter) return;
+    sendReliable(
+      { type: 'diff', erase, text, pressEnter },
+      '/api/input/diff',
+      { erase, text, pressEnter }
+    ).catch(() => {});
+  }
+
+  function sendEnter() {
+    sendReliable({ type: 'key', key: 'enter' }, '/api/input/key', { key: 'enter' }).catch(() => {});
+  }
+
+  const mainLiveCtrl = bindLiveInputField({
+    formEl: document.getElementById('liveForm'),
+    inputEl: liveInput,
+    placeholderEl: document.getElementById('livePlaceholder'),
+    backspaceBtn: document.getElementById('liveBackspaceBtn'),
+    enterBtn: document.getElementById('liveEnterBtn'),
+    sendDiff,
+    sendEnter,
+    haptic
+  });
+
+  const screenLiveCtrl = bindLiveInputField({
+    formEl: document.getElementById('screenLiveForm'),
+    inputEl: screenLiveInput,
+    placeholderEl: document.getElementById('screenLivePlaceholder'),
+    backspaceBtn: document.getElementById('screenLiveBackspaceBtn'),
+    enterBtn: document.getElementById('screenLiveEnterBtn'),
+    sendDiff,
+    sendEnter,
+    haptic
+  });
+
+  function setDrawerOpen(open, focusInput = false) {
+    if (!kbDrawer) return;
+    const isOpen = Boolean(open);
+    kbDrawer.hidden = !isOpen;
+    if (kbToggleBtn) {
+      kbToggleBtn.classList.toggle('is-active', isOpen);
+      kbToggleBtn.setAttribute('aria-expanded', String(isOpen));
+    }
+    if (isOpen && focusInput) {
+      mainLiveCtrl.reset();
+      if (liveBox && !liveBox.hidden) liveInput?.focus();
+      else textInput?.focus();
+    } else if (!isOpen) {
+      liveInput?.blur();
+      textInput?.blur();
+    }
+  }
+
+  function setScreenKbOpen(open, focusInput = false) {
+    if (!screenKbBar) return;
+    const isOpen = Boolean(open);
+    screenKbBar.hidden = !isOpen;
+    if (screenKbBtn) {
+      screenKbBtn.classList.toggle('is-active', isOpen);
+      screenKbBtn.setAttribute('aria-expanded', String(isOpen));
+    }
+    if (isOpen && focusInput) {
+      screenLiveCtrl.reset();
+      screenLiveInput?.focus();
+    } else if (!isOpen) {
+      screenLiveInput?.blur();
+    }
+  }
+
+  kbToggleBtn?.addEventListener('click', () => {
+    haptic();
+    setDrawerOpen(Boolean(kbDrawer?.hidden), true);
+  });
+
+  kbCloseBtn?.addEventListener('click', () => {
+    haptic();
+    setDrawerOpen(false);
+  });
+
+  screenKbBtn?.addEventListener('click', () => {
+    haptic();
+    setScreenKbOpen(Boolean(screenKbBar?.hidden), true);
+  });
+
+  screenKbCloseBtn?.addEventListener('click', () => {
+    haptic();
+    setScreenKbOpen(false);
+  });
+
+  modeBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      haptic();
+      const mode = btn.dataset.kbMode;
+      modeBtns.forEach(b => {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      if (liveBox) liveBox.hidden = mode !== 'live';
+      if (draftBox) draftBox.hidden = mode !== 'draft';
+      if (mode === 'live') {
+        mainLiveCtrl.reset();
+        liveInput?.focus();
+      } else {
+        textInput?.focus();
+      }
+    });
+  });
+
   const updateUrlBtnState = () => {
+    if (!openUrlBtn || !textInput) return;
     const v = textInput.value.trim();
     openUrlBtn.disabled = !/^https?:\/\/\S+/i.test(v);
   };
-  textInput.addEventListener('input', updateUrlBtnState);
+  textInput?.addEventListener('input', updateUrlBtnState);
 
-  typeTextBtn.addEventListener('click', () => {
-    const text = textInput.value;
+  typeTextBtn?.addEventListener('click', () => {
+    const text = textInput?.value || '';
     if (!text) return;
     haptic();
     sendReliable(
@@ -200,14 +299,14 @@ export function initKeyboard({ sendReliable, haptic, showToast }) {
       '/api/input/text',
       { text, mode: 'type', pressEnter: false }
     ).then(() => {
-      textInput.value = '';
+      if (textInput) textInput.value = '';
       updateUrlBtnState();
       showToast('Напечатано на ПК');
     }).catch(() => {});
   });
 
-  clipboardBtn.addEventListener('click', () => {
-    const text = textInput.value;
+  clipboardBtn?.addEventListener('click', () => {
+    const text = textInput?.value || '';
     if (!text) return;
     haptic();
     sendReliable(
@@ -219,8 +318,8 @@ export function initKeyboard({ sendReliable, haptic, showToast }) {
     }).catch(() => {});
   });
 
-  openUrlBtn.addEventListener('click', () => {
-    const text = textInput.value.trim();
+  openUrlBtn?.addEventListener('click', () => {
+    const text = textInput?.value.trim() || '';
     if (!/^https?:\/\/\S+/i.test(text)) return;
     haptic();
     sendReliable(
@@ -228,11 +327,17 @@ export function initKeyboard({ sendReliable, haptic, showToast }) {
       '/api/input/text',
       { text, mode: 'open_url' }
     ).then(() => {
-      textInput.value = '';
+      if (textInput) textInput.value = '';
       updateUrlBtnState();
       showToast('Ссылка открыта на ПК');
     }).catch(() => {});
   });
 
-  resetLiveAnchor();
+  return {
+    closeAll: () => {
+      setDrawerOpen(false);
+      setScreenKbOpen(false);
+    },
+    closeScreenKb: () => setScreenKbOpen(false)
+  };
 }

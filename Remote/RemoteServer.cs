@@ -23,7 +23,9 @@ public sealed record RemoteStateDto(
     SleepTimerState Timer,
     NightModeState Night,
     DisplayModeState Display,
-    string PowerProfile
+    string PowerProfile,
+    AxiomBridgeStateDto Axiom,
+    bool IsElevated
 );
 
 public sealed partial class RemoteServer : IDisposable
@@ -36,6 +38,8 @@ public sealed partial class RemoteServer : IDisposable
             ["/style.css"] = ("web.style.css", "text/css; charset=utf-8"),
             ["/app.js"] = ("web.app.js", "application/javascript; charset=utf-8"),
             ["/fullscreen.js"] = ("web.fullscreen.js", "application/javascript; charset=utf-8"),
+            ["/axiom-pad.js"] = ("web.axiom-pad.js", "application/javascript; charset=utf-8"),
+            ["/sites.js"] = ("web.sites.js", "application/javascript; charset=utf-8"),
             ["/touchpad.js"] = ("web.touchpad.js", "application/javascript; charset=utf-8"),
             ["/keyboard.js"] = ("web.keyboard.js", "application/javascript; charset=utf-8"),
             ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
@@ -175,6 +179,7 @@ public sealed partial class RemoteServer : IDisposable
         try { _cts?.Cancel(); } catch { }
         try { Interlocked.Exchange(ref _skipIntroCts, null)?.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
+        ShutdownExtensionSocket();
 
         foreach (var kv in _clients)
         {
@@ -234,6 +239,19 @@ public sealed partial class RemoteServer : IDisposable
                 }
 
                 await HandleWebSocketAsync(tcp, stream, req, ct).ConfigureAwait(false);
+                handedOffToWebSocket = true;
+                return;
+            }
+
+            if (req.IsWebSocketUpgrade && string.Equals(req.Path, "/ws-ext", StringComparison.Ordinal))
+            {
+                if (!HttpHelper.IsTokenValid(_token, req.Token))
+                {
+                    await HttpHelper.WriteResponseAsync(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+                    return;
+                }
+
+                await HandleExtensionWebSocketAsync(tcp, stream, req, ct).ConfigureAwait(false);
                 handedOffToWebSocket = true;
                 return;
             }
@@ -336,6 +354,12 @@ public sealed partial class RemoteServer : IDisposable
         {
             var devices = await BuildDevicesSnapshotAsync().ConfigureAwait(false);
             await HttpHelper.WriteJsonAsync(stream, 200, "OK", devices, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            await TryHandleExtensionGetAsync(stream, req, ct).ConfigureAwait(false))
+        {
             return;
         }
 
@@ -548,6 +572,10 @@ public sealed partial class RemoteServer : IDisposable
                 return true;
             }
             default:
+                if (await TryHandleExtensionPostAsync(stream, path, root, ct).ConfigureAwait(false))
+                    return true;
+                if (await TryHandleSystemPostAsync(stream, path, root, ct).ConfigureAwait(false))
+                    return true;
                 return await TryHandleScreenPostAsync(stream, path, root, ct).ConfigureAwait(false);
         }
     }
@@ -789,6 +817,18 @@ public sealed partial class RemoteServer : IDisposable
                     else
                         _power.StartTimer(GetInt(root, "minutes", 30), GetString(root, "action", "sleep"));
                     break;
+
+                case "axiom_command":
+                    _ = HandlePhoneAxiomCommandAsync(sender, root);
+                    break;
+
+                case "reset_input":
+                {
+                    sender.ForceReleaseHeldButtons();
+                    SystemInputController.ReleaseAllStuckInputs(out bool blocked);
+                    if (blocked) NotifyInputBlocked();
+                    break;
+                }
             }
         }
         catch (Exception ex)
@@ -883,7 +923,9 @@ public sealed partial class RemoteServer : IDisposable
             _power.GetTimerState(),
             _gamma.GetNightModeState(),
             DisplayTopologyController.GetDisplayModeState(),
-            PowerPlanController.GetProfile()
+            PowerPlanController.GetProfile(),
+            _extBridge.GetState(),
+            StartupManager.IsElevated()
         );
     }
 
@@ -1002,6 +1044,8 @@ public sealed partial class RemoteServer : IDisposable
                 _heldButtons.Remove(button);
             }
         }
+
+        public void ForceReleaseHeldButtons() => ReleaseAllHeldButtons();
 
         private void ReleaseAllHeldButtons()
         {

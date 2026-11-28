@@ -27,6 +27,8 @@
     <EmbeddedResource Include="web\style.css" />
     <EmbeddedResource Include="web\app.js" />
     <EmbeddedResource Include="web\fullscreen.js" />
+    <EmbeddedResource Include="web\axiom-pad.js" />
+    <EmbeddedResource Include="web\sites.js" />
     <EmbeddedResource Include="web\touchpad.js" />
     <EmbeddedResource Include="web\keyboard.js" />
     <EmbeddedResource Include="web\settings.js" />

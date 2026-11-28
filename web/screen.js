@@ -10,7 +10,8 @@ export function initScreenView({
   ensureAlive,
   haptic,
   fullscreenApi,
-  onModeChange
+  onModeChange,
+  onFullscreenClose
 }) {
   const modeBtns = document.querySelectorAll('[data-pad-view]');
   const touchModeBtns = document.querySelectorAll('[data-screen-touch]');
@@ -68,7 +69,8 @@ export function initScreenView({
     haptic,
     fullscreenApi,
     onStreamParamChange: () => syncStreamState(),
-    onQuickMouseClick: (btn) => sendMouseClick(btn)
+    onQuickMouseClick: (btn) => sendMouseClick(btn),
+    onFullscreenClose
   });
 
   function shouldStream() {

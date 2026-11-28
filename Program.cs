@@ -1,5 +1,8 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Threading;
 using System.Windows;
 using LuminaControl.Remote;
@@ -27,9 +30,22 @@ public static class Program
 
         try
         {
+            string[] args = Environment.GetCommandLineArgs();
+            bool waitRestart = args.Any(a => a.Equals("--restart-wait", StringComparison.OrdinalIgnoreCase));
+
             // 1. Single Instance Check using Mutex & Restore Event
             const string restoreEventName = "LuminaControl_RestoreWindow_Event";
-            _instanceMutex = new Mutex(true, "LuminaControl_SingleInstance_Mutex_Key", out var isNewInstance);
+            bool isNewInstance = false;
+            int waitAttempts = waitRestart ? 40 : 1;
+            for (int i = 0; i < waitAttempts; i++)
+            {
+                _instanceMutex?.Dispose();
+                _instanceMutex = new Mutex(true, "LuminaControl_SingleInstance_Mutex_Key", out isNewInstance);
+                if (isNewInstance)
+                    break;
+                if (i + 1 < waitAttempts)
+                    Thread.Sleep(150);
+            }
 
             if (!isNewInstance)
             {
@@ -71,16 +87,7 @@ public static class Program
 
             // 3. Get Current Startup Settings and Check if Minimized
             bool startWithWindows = StartupManager.IsStartupEnabled();
-            bool startMinimized = false;
-            string[] args = Environment.GetCommandLineArgs();
-            foreach (var arg in args)
-            {
-                if (arg.Equals("--minimized", StringComparison.OrdinalIgnoreCase))
-                {
-                    startMinimized = true;
-                    break;
-                }
-            }
+            bool startMinimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
 
             // 4. Start Remote Manager & Create Main Window
             _remoteManager = new RemoteManager();
@@ -104,8 +111,12 @@ public static class Program
                 _notifyIcon.Dispose();
             }
             _trayIcon?.Dispose();
-            _instanceMutex.ReleaseMutex();
-            _instanceMutex.Dispose();
+            if (_instanceMutex != null)
+            {
+                try { _instanceMutex.ReleaseMutex(); } catch { }
+                try { _instanceMutex.Dispose(); } catch { }
+                _instanceMutex = null;
+            }
         }
         catch (Exception ex)
         {
@@ -156,24 +167,24 @@ public static class Program
         var remoteItem = new System.Windows.Forms.ToolStripMenuItem("Пульт с телефона (QR)");
         remoteItem.Click += (s, e) => Application.Current?.Dispatcher?.Invoke(() => _mainWindow?.OpenQrWindow());
         remoteItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
-        
-        var exitItem = new System.Windows.Forms.ToolStripMenuItem("Выход");
-        exitItem.Click += (s, e) =>
+
+        var adminItem = new System.Windows.Forms.ToolStripMenuItem(
+            StartupManager.IsElevated() ? "Перезапустить" : "Перезапустить от админа"
+        );
+        adminItem.Click += (s, e) =>
         {
-            _remoteManager?.Dispose();
-            _notifyIcon.Visible = false;
-            _notifyIcon.Dispose();
-            _trayIcon?.Dispose();
-            if (_mainWindow != null)
-            {
-                _mainWindow.AllowClose = true;
-            }
-            app.Shutdown();
+            if (TryLaunchRestartProcess(!StartupManager.IsElevated(), out _))
+                ShutdownForRestart();
         };
+        adminItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
+
+        var exitItem = new System.Windows.Forms.ToolStripMenuItem("Выход");
+        exitItem.Click += (s, e) => ShutdownForRestart();
         exitItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
 
         contextMenu.Items.Add(openItem);
         contextMenu.Items.Add(remoteItem);
+        contextMenu.Items.Add(adminItem);
         contextMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator()); // Separator
         contextMenu.Items.Add(exitItem);
 
@@ -267,6 +278,84 @@ public static class Program
         _mainWindow.Topmost = true;
         _mainWindow.Topmost = false;
         _mainWindow.Focus();
+    }
+
+    public static bool TryLaunchRestartProcess(bool elevated, out string? errorMessage)
+    {
+        errorMessage = null;
+        try
+        {
+            string? exePath = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exePath) || !System.IO.File.Exists(exePath))
+            {
+                errorMessage = "Не найден исполняемый файл приложения";
+                return false;
+            }
+
+            var psi = new ProcessStartInfo(exePath)
+            {
+                Arguments = "--minimized --restart-wait",
+                WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
+                UseShellExecute = true
+            };
+            if (elevated && !StartupManager.IsElevated())
+            {
+                psi.Verb = "runas";
+            }
+
+            Process.Start(psi);
+            return true;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            errorMessage = "Запрос прав администратора (UAC) отменён на ПК";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"Restart failed: {ex.Message}");
+            errorMessage = $"Ошибка перезапуска: {ex.Message}";
+            return false;
+        }
+    }
+
+    public static void ShutdownForRestart()
+    {
+        void DoExit()
+        {
+            try { _remoteManager?.Dispose(); } catch { }
+            try
+            {
+                if (_notifyIcon != null)
+                {
+                    _notifyIcon.Visible = false;
+                    _notifyIcon.Dispose();
+                }
+                _trayIcon?.Dispose();
+            }
+            catch { }
+            try
+            {
+                if (_instanceMutex != null)
+                {
+                    _instanceMutex.ReleaseMutex();
+                    _instanceMutex.Dispose();
+                    _instanceMutex = null;
+                }
+            }
+            catch { }
+
+            if (_mainWindow != null)
+                _mainWindow.AllowClose = true;
+
+            Application.Current?.Shutdown();
+        }
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher != null && !dispatcher.CheckAccess())
+            dispatcher.InvokeAsync(DoExit);
+        else
+            DoExit();
     }
 }
 

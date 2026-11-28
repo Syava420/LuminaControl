@@ -189,25 +189,50 @@
         <div class="pad-mode-bar">
           <div class="segmented" role="group" aria-label="Режим панели мыши">
             <button type="button" class="seg-btn is-active" data-pad-view="touchpad" aria-pressed="true">Тачпад</button>
-            <button type="button" class="seg-btn" data-pad-view="screen" aria-pressed="false">📺 Экран ПК</button>
+            <button type="button" class="seg-btn" data-pad-view="screen" aria-pressed="false">📺 ПК</button>
           </div>
-          <div id="screenToolbar" class="screen-toolbar" hidden>
-            <div id="screenMonitorTabs" class="segmented screen-monitors" role="group" aria-label="Выбор монитора" hidden></div>
-            <button id="screenExpandBtn" type="button" class="icon-btn screen-expand-btn" aria-label="Развернуть экран на весь экран">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="15 3 21 3 21 9"></polyline>
-                <polyline points="9 21 3 21 3 15"></polyline>
-                <line x1="21" y1="3" x2="14" y2="10"></line>
-                <line x1="3" y1="21" x2="10" y2="14"></line>
-              </svg>
-            </button>
+          <div id="axiomTopControls" class="axiom-top-controls" hidden>
+            <button id="axiomExitBtn" type="button" class="pill-btn axiom-exit-pill" aria-label="Выйти из режима Axiom к обычному тачпаду">Axiom ✕</button>
+            <span id="axiomStatusChip" class="axiom-status" data-state="offline">Оффлайн</span>
+            <button id="axiomEditBtn" type="button" class="pill-btn axiom-edit-btn" aria-pressed="false" aria-label="Изменить сумму покупки (SOL)" disabled>2 SOL ✎</button>
+          </div>
+          <div class="pad-bar-right">
+            <div id="screenToolbar" class="screen-toolbar" hidden>
+              <div id="screenMonitorTabs" class="segmented screen-monitors" role="group" aria-label="Выбор монитора" hidden></div>
+              <button id="screenExpandBtn" type="button" class="icon-btn screen-expand-btn" aria-label="Развернуть экран на весь экран">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 3 21 3 21 9"></polyline>
+                  <polyline points="9 21 3 21 3 15"></polyline>
+                  <line x1="21" y1="3" x2="14" y2="10"></line>
+                  <line x1="3" y1="21" x2="10" y2="14"></line>
+                </svg>
+              </button>
+            </div>
+            <button id="kbToggleBtn" type="button" class="icon-btn kb-toggle-btn" aria-expanded="false" aria-controls="kbDrawer" aria-label="Открыть или скрыть клавиатуру" title="Клавиатура">⌨</button>
           </div>
         </div>
 
-        <div id="touchpad" class="touchpad-surface" tabindex="0" aria-label="Сенсорная панель управления курсором">
-          <span id="touchpadBadge" class="pad-badge" hidden></span>
-          <button id="gesturesHelpBtn" type="button" class="pad-help-btn" aria-label="Подсказка жестов тачпада">? Жесты</button>
-          <span class="touchpad-watermark" aria-hidden="true">Удержи 1 палец и тяни · 2 — скролл / зум</span>
+        <form id="axiomEditForm" class="axiom-edit-inline" hidden>
+          <input id="axiomAmountInput" type="text" class="axiom-preset-input" inputmode="decimal" autocomplete="off" aria-label="Сумма покупки (SOL)" placeholder="Сумма в SOL (напр. 0.5)">
+          <button type="submit" class="btn btn-axiom-buy btn-compact">ОК</button>
+          <button id="axiomEditCancelBtn" type="button" class="btn btn-subtle btn-compact" aria-label="Отменить редактирование суммы">✕</button>
+        </form>
+
+        <div id="padTradeStage" class="pad-trade-stage" data-has-token="false" data-layout="none">
+          <button id="axiomBuyBtn" type="button" class="btn btn-axiom-buy axiom-side-btn" disabled hidden>
+            <span class="axiom-btn-title">Купить</span>
+            <span id="axiomBuyAmountLabel" class="axiom-btn-sub">2 SOL</span>
+          </button>
+
+          <div id="touchpad" class="touchpad-surface" tabindex="0" aria-label="Сенсорная панель управления курсором">
+            <span id="touchpadBadge" class="pad-badge" hidden></span>
+            <span id="touchpadWatermark" class="touchpad-watermark" aria-hidden="true">1 тап — ЛКМ · 2× — двойной клик · 2 пальца — скролл</span>
+          </div>
+
+          <button id="axiomSellBtn" type="button" class="btn btn-axiom-sell axiom-side-btn" disabled hidden>
+            <span class="axiom-btn-title">Продать</span>
+            <span class="axiom-btn-sub">100%</span>
+          </button>
         </div>
 
         <div id="screenInlineWrap" class="screen-inline-wrap" hidden>
@@ -238,62 +263,85 @@
           <button id="dragLockBtn" type="button" class="btn btn-subtle" aria-pressed="false">Зажать ЛКМ</button>
           <button type="button" class="btn btn-surface" data-click="right">ПКМ</button>
         </div>
-      </article>
 
-      <article class="card card-compact">
-        <div class="card-head">
-          <h2>Клавиатура</h2>
-          <div class="segmented" role="group" aria-label="Режим клавиатуры">
-            <button type="button" class="seg-btn is-active" data-kb-mode="live" aria-pressed="true">Живой ввод</button>
-            <button type="button" class="seg-btn" data-kb-mode="draft" aria-pressed="false">Черновик</button>
-          </div>
-        </div>
-
-        <div id="kbLiveBox" class="live-box">
-          <form id="liveForm" class="live-row">
-            <div class="live-input-wrap">
-              <input id="liveInput" type="text" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Живой ввод текста на ПК">
-              <span id="livePlaceholder" class="live-placeholder" aria-hidden="true">Печатай сразу на ПК...</span>
+        <section id="kbDrawer" class="kb-drawer" aria-label="Выдвижная клавиатура" hidden>
+          <div class="kb-drawer-head">
+            <div class="segmented" role="group" aria-label="Режим клавиатуры">
+              <button type="button" class="seg-btn is-active" data-kb-mode="live" aria-pressed="true">Живой ввод</button>
+              <button type="button" class="seg-btn" data-kb-mode="draft" aria-pressed="false">Черновик</button>
             </div>
-            <button id="liveBackspaceBtn" type="button" class="btn btn-surface live-key" aria-label="Стереть символ (Backspace)">⌫</button>
-            <button id="liveEnterBtn" type="button" class="btn btn-accent live-key" aria-label="Отправить Enter">↵</button>
-          </form>
-        </div>
-
-        <div id="kbDraftBox" class="text-compose" hidden>
-          <textarea id="textInput" rows="2" placeholder="Вставь длинный текст или ссылку (http...)..." aria-label="Черновик текста для ПК"></textarea>
-          <div class="text-actions">
-            <button id="typeTextBtn" type="button" class="btn btn-accent">Напечатать</button>
-            <button id="clipboardBtn" type="button" class="btn btn-surface">В буфер</button>
-            <button id="openUrlBtn" type="button" class="btn btn-subtle" disabled>Ссылка</button>
+            <button id="kbCloseBtn" type="button" class="btn btn-subtle btn-compact kb-close-btn" aria-label="Скрыть клавиатуру">✕</button>
           </div>
-        </div>
-      </article>
 
-      <article class="card card-compact">
+          <div id="kbLiveBox" class="live-box">
+            <form id="liveForm" class="live-row">
+              <div class="live-input-wrap">
+                <input id="liveInput" type="text" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Живой ввод текста на ПК">
+                <span id="livePlaceholder" class="live-placeholder" aria-hidden="true">Печатай сразу на ПК...</span>
+              </div>
+              <button id="liveBackspaceBtn" type="button" class="btn btn-surface live-key" aria-label="Стереть символ (Backspace)">⌫</button>
+              <button id="liveEnterBtn" type="button" class="btn btn-accent live-key" aria-label="Отправить Enter">↵</button>
+            </form>
+          </div>
+
+          <div id="kbDraftBox" class="text-compose" hidden>
+            <textarea id="textInput" rows="2" placeholder="Вставь длинный текст или ссылку (http...)..." aria-label="Черновик текста для ПК"></textarea>
+            <div class="text-actions">
+              <button id="typeTextBtn" type="button" class="btn btn-accent">Напечатать</button>
+              <button id="clipboardBtn" type="button" class="btn btn-surface">В буфер</button>
+              <button id="openUrlBtn" type="button" class="btn btn-subtle" disabled>Ссылка</button>
+            </div>
+          </div>
+
+          <div class="kb-quick-strip" role="group" aria-label="Быстрые клавиши">
+            <button type="button" class="btn btn-subtle btn-compact" data-key="escape">Esc</button>
+            <button type="button" class="btn btn-subtle btn-compact" data-key="tab">Tab</button>
+            <button type="button" class="btn btn-subtle btn-compact" data-key="alt_tab">Alt+Tab</button>
+            <button type="button" class="btn btn-subtle btn-compact" data-key="ctrl_c">Ctrl+C</button>
+            <button type="button" class="btn btn-subtle btn-compact" data-key="ctrl_v">Ctrl+V</button>
+            <button type="button" class="btn btn-subtle btn-compact" data-key="win_d">Win+D</button>
+          </div>
+        </section>
+      </article>
+    </section>
+
+    <section id="panel-sites" class="tab-panel" role="tabpanel" aria-labelledby="tab-sites" hidden>
+      <article id="siteAxiomCard" class="card site-card">
         <div class="card-head">
-          <h2>Быстрые клавиши</h2>
+          <div class="head-title-row">
+            <h2>Axiom · MockAxiom</h2>
+            <span id="sitesAxiomStatus" class="axiom-status" data-state="offline">Оффлайн</span>
+          </div>
+          <span id="sitesAxiomAmountLabel" class="value-badge">2 SOL</span>
         </div>
-        <div class="keys-grid">
-          <button type="button" class="btn btn-subtle" data-key="enter">Enter</button>
-          <button type="button" class="btn btn-subtle" data-key="backspace">Backspace</button>
-          <button type="button" class="btn btn-subtle" data-key="space">Space</button>
-          <button type="button" class="btn btn-subtle" data-key="escape">Esc</button>
-          <button type="button" class="btn btn-subtle" data-key="tab">Tab</button>
-          <button type="button" class="btn btn-subtle" data-key="alt_tab">Alt+Tab</button>
+
+        <p class="muted-note">
+          Отдельный режим для торговли на axiom.trade: в Pulse тачпад на весь экран, при входе в монету появляются кнопки Купить и Продать, а двойной тап возвращает в Pulse.
+        </p>
+
+        <div class="site-actions-row">
+          <button id="sitesAxiomEnterBtn" type="button" class="btn btn-axiom-buy">Включить для Axiom</button>
+          <button id="sitesAxiomDisableBtn" type="button" class="btn btn-subtle" hidden>Выкл</button>
         </div>
-        <div class="hotkeys-grid">
-          <button type="button" class="btn btn-subtle" data-key="ctrl_c">Ctrl+C</button>
-          <button type="button" class="btn btn-subtle" data-key="ctrl_v">Ctrl+V</button>
-          <button type="button" class="btn btn-subtle" data-key="ctrl_z">Ctrl+Z</button>
-          <button type="button" class="btn btn-subtle" data-key="ctrl_w">Ctrl+W</button>
-          <button type="button" class="btn btn-subtle" data-key="win_d">Win+D</button>
-        </div>
-        <div class="dpad" aria-label="Стрелки управления">
-          <button type="button" class="btn btn-surface dpad-up" data-key="up" aria-label="Стрелка вверх">↑</button>
-          <button type="button" class="btn btn-surface dpad-left" data-key="left" aria-label="Стрелка влево">←</button>
-          <button type="button" class="btn btn-surface dpad-down" data-key="down" aria-label="Стрелка вниз">↓</button>
-          <button type="button" class="btn btn-surface dpad-right" data-key="right" aria-label="Стрелка вправо">→</button>
+
+        <div class="timer-block">
+          <div class="setting-block">
+            <span class="setting-label">Кнопки в монете (Купить / Продать)</span>
+            <div class="segmented seg-full" role="group" aria-label="Режим торговых кнопок">
+              <button type="button" class="seg-btn is-active" data-axiom-layout="both" aria-pressed="true">По бокам</button>
+              <button type="button" class="seg-btn" data-axiom-layout="single-left" aria-pressed="false">Слева 1</button>
+              <button type="button" class="seg-btn" data-axiom-layout="single-right" aria-pressed="false">Справа 1</button>
+            </div>
+            <p class="muted-note">В режиме 1 кнопки: до покупки зелёная «Купить», после — красная «Продать».</p>
+          </div>
+
+          <div class="setting-block">
+            <div class="monitor-meta">
+              <label for="axiomSideWidthRange" class="monitor-name">Ширина боковых кнопок</label>
+              <span id="axiomSideWidthValue" class="value-badge">84px</span>
+            </div>
+            <input id="axiomSideWidthRange" type="range" min="64" max="150" step="2" value="84">
+          </div>
         </div>
       </article>
     </section>
@@ -304,6 +352,7 @@
   <div class="toast-region" role="region" aria-label="Уведомления">
     <div id="blockedToast" class="blocked-toast" popover="manual" role="status" aria-live="polite">
       <span id="blockedToastText" class="blocked-toast-text">Окно защищено Windows (UAC или права администратора) — нажмите на обычное окно или запустите LuminaControl от админа</span>
+      <button id="blockedRestartAdminBtn" type="button" class="blocked-toast-action">От админа</button>
       <button id="blockedToastClose" type="button" class="blocked-toast-close" popovertarget="blockedToast" popovertargetaction="hide" aria-label="Закрыть предупреждение">✕</button>
     </div>
   </div>
@@ -327,7 +376,17 @@
         <line x1="18" y1="10" x2="18.01" y2="10"></line>
         <line x1="7" y1="15" x2="17" y2="15"></line>
       </svg>
-      <span>Мышь и Клава</span>
+      <span>Тачпад</span>
+    </button>
+    <button id="tab-sites" type="button" class="nav-tab" role="tab" aria-selected="false" aria-controls="panel-sites" data-tab="sites">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"></circle>
+        <line x1="3.6" y1="9" x2="20.4" y2="9"></line>
+        <line x1="3.6" y1="15" x2="20.4" y2="15"></line>
+        <path d="M12 3a14 14 0 0 1 0 18"></path>
+        <path d="M12 3a14 14 0 0 0 0 18"></path>
+      </svg>
+      <span>Сайты</span>
     </button>
   </nav>
 
@@ -368,6 +427,20 @@
             <span id="sensitivityValue" class="value-badge">1.4×</span>
           </div>
           <input id="sensitivityRange" type="range" min="0.5" max="3.0" step="0.1" value="1.4">
+        </div>
+
+        <button id="openGesturesBtn" type="button" class="btn btn-surface">Жесты тачпада (как на ноутбуке)</button>
+
+        <div class="setting-block install-card">
+          <div class="monitor-meta">
+            <span class="setting-label">Управление ПК и права</span>
+            <span id="elevationStatusBadge" class="axiom-status" data-state="warn">Обычные права</span>
+          </div>
+          <p class="muted-note">Для кликов в окна с правами администратора (например Antigravity) нужен запуск от админа.</p>
+          <div class="axiom-edit-actions">
+            <button id="resetInputBtn" type="button" class="btn btn-surface btn-compact">Сброс ввода</button>
+            <button id="restartSystemBtn" type="button" class="btn btn-warn btn-compact">От админа</button>
+          </div>
         </div>
 
         <div class="setting-row">
@@ -485,6 +558,7 @@
         </div>
         <div class="screen-dialog-actions">
           <button id="screenFullZoomResetBtn" type="button" class="btn btn-subtle btn-compact" hidden>1×</button>
+          <button id="screenFullKbBtn" type="button" class="btn btn-subtle btn-compact" aria-expanded="false" aria-controls="screenKbBar" aria-label="Клавиатура поверх экрана">⌨</button>
           <button id="screenRotateBtn" type="button" class="btn btn-subtle btn-compact" aria-pressed="false" aria-label="Повернуть экран на 90 градусов">↻ 90°</button>
           <button id="screenFullLeftBtn" type="button" class="btn btn-surface btn-compact" aria-label="Левый клик">ЛКМ</button>
           <button id="screenFullDoubleBtn" type="button" class="btn btn-surface btn-compact" aria-label="Двойной клик">2×</button>
@@ -493,6 +567,17 @@
         </div>
       </div>
       <div id="screenFullHost" class="screen-full-host"></div>
+      <div id="screenKbBar" class="screen-kb-bar" hidden>
+        <form id="screenLiveForm" class="live-row">
+          <div class="live-input-wrap">
+            <input id="screenLiveInput" type="text" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Ввод текста поверх экрана ПК">
+            <span id="screenLivePlaceholder" class="live-placeholder" aria-hidden="true">Печатай на ПК...</span>
+          </div>
+          <button id="screenLiveBackspaceBtn" type="button" class="btn btn-surface live-key" aria-label="Backspace">⌫</button>
+          <button id="screenLiveEnterBtn" type="button" class="btn btn-accent live-key" aria-label="Enter">↵</button>
+          <button id="screenKbCloseBtn" type="button" class="btn btn-subtle btn-compact" aria-label="Скрыть клавиатуру">✕</button>
+        </form>
+      </div>
     </div>
   </div>
 

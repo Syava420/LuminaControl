@@ -7,8 +7,12 @@ const DEFAULT_PREFS = {
   introSeconds: 85,
   introStepSeconds: 5,
   nightWarmth: 55,
-  keepAwake: false
+  keepAwake: false,
+  axiomLayout: 'both',
+  axiomSideWidth: 84
 };
+
+const VALID_AXIOM_LAYOUTS = new Set(['both', 'single-left', 'single-right']);
 
 export function loadPrefs() {
   try {
@@ -22,7 +26,9 @@ export function loadPrefs() {
       introSeconds: [60, 85, 90, 120].includes(Number(parsed.introSeconds)) ? Number(parsed.introSeconds) : 85,
       introStepSeconds: [5, 10].includes(Number(parsed.introStepSeconds)) ? Number(parsed.introStepSeconds) : 5,
       nightWarmth: clampNum(parsed.nightWarmth, 15, 100, DEFAULT_PREFS.nightWarmth),
-      keepAwake: Boolean(parsed.keepAwake)
+      keepAwake: Boolean(parsed.keepAwake),
+      axiomLayout: VALID_AXIOM_LAYOUTS.has(parsed.axiomLayout) ? parsed.axiomLayout : DEFAULT_PREFS.axiomLayout,
+      axiomSideWidth: clampNum(parsed.axiomSideWidth, 64, 150, DEFAULT_PREFS.axiomSideWidth)
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -55,12 +61,28 @@ export function attachDialogLightDismissFallback(dialog) {
   });
 }
 
-export function initSettings({ onSeekChange, onIntroConfigChange, onWarmthChange, syncSliderVisual, showToast, haptic }) {
+export function initSettings({
+  onSeekChange,
+  onIntroConfigChange,
+  onWarmthChange,
+  onAxiomPrefsChange,
+  onResetInput,
+  onRestartApp,
+  syncSliderVisual,
+  showToast,
+  haptic
+}) {
   const prefs = loadPrefs();
   let wakeLockSentinel = null;
+  let currentElevated = false;
 
   const settingsBtn = document.getElementById('settingsBtn');
   const settingsDialog = document.getElementById('settingsDialog');
+  const gesturesDialog = document.getElementById('gesturesDialog');
+  const openGesturesBtn = document.getElementById('openGesturesBtn');
+  const elevationBadge = document.getElementById('elevationStatusBadge');
+  const resetInputBtn = document.getElementById('resetInputBtn');
+  const restartSystemBtn = document.getElementById('restartSystemBtn');
   const sensitivityRange = document.getElementById('sensitivityRange');
   const sensitivityValue = document.getElementById('sensitivityValue');
   const warmthRange = document.getElementById('warmthRange');
@@ -203,6 +225,14 @@ export function initSettings({ onSeekChange, onIntroConfigChange, onWarmthChange
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     }
+
+    if (elevationBadge) {
+      elevationBadge.dataset.state = currentElevated ? 'ready' : 'warn';
+      elevationBadge.textContent = currentElevated ? 'Админ ✓' : 'Обычные права';
+    }
+    if (restartSystemBtn) {
+      restartSystemBtn.textContent = currentElevated ? 'Перезапустить' : 'От админа';
+    }
   }
 
   settingsBtn.addEventListener('click', () => {
@@ -281,6 +311,22 @@ export function initSettings({ onSeekChange, onIntroConfigChange, onWarmthChange
     onWarmthChange?.(prefs.nightWarmth);
   });
 
+  openGesturesBtn?.addEventListener('click', () => {
+    haptic();
+    settingsDialog.close();
+    gesturesDialog?.showModal();
+  });
+
+  resetInputBtn?.addEventListener('click', () => {
+    haptic();
+    onResetInput?.();
+  });
+
+  restartSystemBtn?.addEventListener('click', () => {
+    haptic();
+    onRestartApp?.(!currentElevated);
+  });
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && prefs.keepAwake) {
       applyWakeLock();
@@ -293,5 +339,22 @@ export function initSettings({ onSeekChange, onIntroConfigChange, onWarmthChange
   onIntroConfigChange?.(prefs.introSeconds, prefs.introStepSeconds);
   if (prefs.keepAwake) applyWakeLock();
 
-  return { prefs };
+  return {
+    prefs,
+    setElevation: (isElevated) => {
+      currentElevated = Boolean(isElevated);
+      renderSettingsUi();
+    },
+    updateAxiomPrefs: (partial) => {
+      if (!partial) return;
+      if (partial.axiomLayout && VALID_AXIOM_LAYOUTS.has(partial.axiomLayout)) {
+        prefs.axiomLayout = partial.axiomLayout;
+      }
+      if (partial.axiomSideWidth !== undefined) {
+        prefs.axiomSideWidth = clampNum(partial.axiomSideWidth, 64, 150, 84);
+      }
+      savePrefs(prefs);
+      onAxiomPrefsChange?.(prefs);
+    }
+  };
 }

@@ -1,5 +1,7 @@
 import { initSettings, attachDialogLightDismissFallback } from './settings.js';
 import { initFullscreen } from './fullscreen.js';
+import { initAxiomPad } from './axiom-pad.js';
+import { initSites } from './sites.js';
 import { initTouchpad } from './touchpad.js';
 import { initKeyboard } from './keyboard.js';
 import { initDevices } from './devices.js';
@@ -35,6 +37,7 @@ const skipIntroLabel = document.getElementById('skipIntroLabel');
 const toastEl = document.getElementById('toast');
 const blockedToast = document.getElementById('blockedToast');
 const blockedToastText = document.getElementById('blockedToastText');
+const blockedRestartAdminBtn = document.getElementById('blockedRestartAdminBtn');
 const blockedToastClose = document.getElementById('blockedToastClose');
 const confirmDialog = document.getElementById('confirmDialog');
 const confirmTitle = document.getElementById('confirmTitle');
@@ -62,6 +65,10 @@ let touchpadApi = null;
 let devicesApi = null;
 let displayApi = null;
 let screenApi = null;
+let keyboardApi = null;
+let axiomApi = null;
+let sitesApi = null;
+let settingsApi = null;
 
 function syncSliderVisual(slider, customText) {
   if (!slider) return;
@@ -131,6 +138,11 @@ blockedToast?.addEventListener('focusout', () => {
   });
 });
 blockedToastClose?.addEventListener('click', () => hideBlockedNotice(true));
+blockedRestartAdminBtn?.addEventListener('click', () => {
+  haptic();
+  hideBlockedNotice(true);
+  requestAppRestart(true);
+});
 
 function haptic() {
   if (navigator.vibrate) {
@@ -297,6 +309,8 @@ function connectWebSocket() {
       else if (msg.type === 'power_profile') displayApi?.renderPowerProfile(msg.data?.profile);
       else if (msg.type === 'screen_displays') screenApi?.setDisplays(msg.data);
       else if (msg.type === 'screen_error') screenApi?.handleScreenError(msg.data?.message);
+      else if (msg.type === 'axiom_state') axiomApi?.renderState(msg.data);
+      else if (msg.type === 'axiom_ack') axiomApi?.handleAck(msg.data);
       else if (msg.type === 'input_blocked') showBlockedNotice(msg.data?.message);
     } catch {}
   });
@@ -372,15 +386,69 @@ function renderTimer(timer) {
 function applyFullState(state) {
   if (!state) return;
   pcNameEl.textContent = state.computerName || 'Компьютер';
+  settingsApi?.setElevation(Boolean(state.isElevated));
   displayApi?.renderMonitors(state.monitors, Boolean(state.linked));
   displayApi?.renderNight(state.night);
   displayApi?.renderDisplayMode(state.display);
   displayApi?.renderPowerProfile(state.powerProfile);
+  axiomApi?.renderState(state.axiom);
   renderAudio(state.audio);
   renderTimer(state.timer);
 }
 
-const { prefs } = initSettings({
+async function handleResetInput() {
+  touchpadApi?.releaseHeldMouse();
+  try {
+    const res = await apiPost('/api/system/reset-input', {});
+    if (res?.ok) {
+      showToast('Кнопки мыши и клавиши сброшены');
+    } else if (res?.blocked) {
+      showBlockedNotice();
+    } else {
+      showToast('Не удалось сбросить ввод');
+    }
+  } catch {
+    showToast('Ошибка связи с пультом');
+  }
+}
+
+async function requestAppRestart(elevated) {
+  try {
+    const res = await apiPost('/api/system/restart', { elevated: Boolean(elevated) });
+    if (res?.ok) {
+      showToast(elevated ? 'Подтверди UAC на ПК (перезапуск от админа)...' : 'Перезапуск пульта...');
+      setTimeout(() => {
+        reconnectDelay = 400;
+        forceReconnect();
+        refreshHttpState();
+      }, 1500);
+    } else {
+      showToast(res?.error || 'Не удалось перезапустить пульт');
+    }
+  } catch {
+    showToast('Ошибка запроса перезапуска');
+  }
+}
+
+function activateTab(target) {
+  document.querySelectorAll('.nav-tab').forEach(btn => {
+    const active = btn.dataset.tab === target;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  document.getElementById('panel-remote').hidden = target !== 'remote';
+  document.getElementById('panel-input').hidden = target !== 'input';
+  const sitesPanel = document.getElementById('panel-sites');
+  if (sitesPanel) sitesPanel.hidden = target !== 'sites';
+
+  if (target !== 'input') {
+    touchpadApi?.releaseHeldMouse();
+    keyboardApi?.closeAll();
+  }
+  screenApi?.setInputTabActive(target === 'input');
+}
+
+settingsApi = initSettings({
   onSeekChange: (secs) => {
     seekBackLabel.textContent = `−${secs}с`;
     seekFwdLabel.textContent = `+${secs}с`;
@@ -391,10 +459,17 @@ const { prefs } = initSettings({
   onWarmthChange: (warmth) => {
     displayApi?.syncNightWarmth(warmth);
   },
+  onAxiomPrefsChange: () => {
+    axiomApi?.syncControls?.();
+    sitesApi?.renderAxiomSettings?.(settingsApi.prefs);
+  },
+  onResetInput: handleResetInput,
+  onRestartApp: requestAppRestart,
   syncSliderVisual,
   showToast,
   haptic
 });
+const { prefs } = settingsApi;
 
 displayApi = initDisplayControls({
   sendReliable,
@@ -415,12 +490,38 @@ skipIntroBtn?.addEventListener('click', () => {
   }).catch(() => {});
 });
 
+sitesApi = initSites({
+  onSiteChange: () => {
+    axiomApi?.syncControls?.();
+  },
+  onOpenTouchpad: () => activateTab('input'),
+  onAxiomSettingsChange: (partial) => settingsApi?.updateAxiomPrefs(partial),
+  haptic
+});
+sitesApi.renderAxiomSettings(prefs);
+
 touchpadApi = initTouchpad({
   sendWs,
   sendReliable,
   getPrefs: () => prefs,
   ensureAlive,
-  haptic
+  haptic,
+  onDoubleTap: () => axiomApi?.handlePadDoubleTap?.() ?? false
+});
+
+axiomApi = initAxiomPad({
+  sendReliable,
+  haptic,
+  showToast,
+  getPrefs: () => prefs,
+  getActiveSite: () => sitesApi?.getActiveSite() || 'none',
+  onExitAxiomMode: () => {
+    sitesApi?.setActiveSite('none', { openPad: false });
+    showToast('Обычный режим тачпада');
+  },
+  onStatusTextChange: (state, label) => {
+    sitesApi?.setExtensionStatus(state, label);
+  }
 });
 
 const fullscreenApi = initFullscreen({
@@ -439,10 +540,11 @@ screenApi = initScreenView({
   ensureAlive,
   haptic,
   fullscreenApi,
-  onModeChange: () => touchpadApi?.releaseHeldMouse()
+  onModeChange: () => touchpadApi?.releaseHeldMouse(),
+  onFullscreenClose: () => keyboardApi?.closeScreenKb()
 });
 
-initKeyboard({
+keyboardApi = initKeyboard({
   sendReliable,
   haptic,
   showToast
@@ -457,6 +559,8 @@ devicesApi = initDevices({
 
 statusBtn.addEventListener('click', () => {
   haptic();
+  touchpadApi?.releaseHeldMouse();
+  sendWs({ type: 'reset_input' });
   reconnectDelay = 500;
   forceReconnect();
   refreshHttpState();
@@ -591,18 +695,7 @@ attachDialogLightDismissFallback(confirmDialog);
 document.querySelectorAll('.nav-tab').forEach(tab => {
   tab.addEventListener('click', () => {
     haptic();
-    const target = tab.dataset.tab;
-    document.querySelectorAll('.nav-tab').forEach(btn => {
-      const active = btn === tab;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-selected', String(active));
-    });
-    document.getElementById('panel-remote').hidden = target !== 'remote';
-    document.getElementById('panel-input').hidden = target !== 'input';
-    if (target !== 'input') {
-      touchpadApi?.releaseHeldMouse();
-    }
-    screenApi?.setInputTabActive(target === 'input');
+    activateTab(tab.dataset.tab);
   });
 });
 

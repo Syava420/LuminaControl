@@ -134,7 +134,61 @@ public static class SystemInputController
             }
         };
 
-        return InjectInputs([input]);
+        if (InjectInputs([input]))
+            return true;
+
+        // UIPI blocks relative SendInput when focus/cursor is in an elevated window (e.g. Antigravity as Admin);
+        // SetCursorPos lets the cursor move back out onto normal windows without physical mouse intervention.
+        return TryMoveCursorPosFallback(dx, dy);
+    }
+
+    public static bool ReleaseAllStuckInputs(out bool blocked)
+    {
+        ushort[] keysToRelease =
+        [
+            0xA2, 0xA3, // LCtrl, RCtrl
+            0xA0, 0xA1, // LShift, RShift
+            0xA4, 0xA5, // LAlt, RAlt
+            0x5B        // LWin
+        ];
+
+        var inputs = new List<INPUT>(keysToRelease.Length + 2);
+        foreach (ushort vk in keysToRelease)
+        {
+            inputs.Add(CreateKeyInput(vk, 0, true));
+        }
+
+        inputs.Add(new INPUT { Type = InputMouse, Data = new InputUnion { Mouse = new MOUSEINPUT { DwFlags = MouseEventFLeftUp } } });
+        inputs.Add(new INPUT { Type = InputMouse, Data = new InputUnion { Mouse = new MOUSEINPUT { DwFlags = MouseEventFRightUp } } });
+        inputs.Add(new INPUT { Type = InputMouse, Data = new InputUnion { Mouse = new MOUSEINPUT { DwFlags = MouseEventFMove } } });
+
+        bool ok = InjectInputs([.. inputs]);
+        blocked = !ok;
+        return ok;
+    }
+
+    private static bool TryMoveCursorPosFallback(int dx, int dy)
+    {
+        IntPtr prevDpi = IntPtr.Zero;
+        try
+        {
+            prevDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            if (!GetCursorPos(out POINT pt))
+                return false;
+
+            return SetCursorPos(pt.X + dx, pt.Y + dy);
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (prevDpi != IntPtr.Zero)
+            {
+                try { SetThreadDpiAwarenessContext(prevDpi); } catch { }
+            }
+        }
     }
 
     public static bool ClickMouse(string button, out bool blocked)
@@ -409,7 +463,17 @@ public static class SystemInputController
     private static extern bool SetCursorPos(int x, int y);
 
     [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
     private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct INPUT

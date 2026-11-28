@@ -562,9 +562,58 @@
   }
 
   /* Touchpad & Keyboard tab */
+  body:has(#panel-input:not([hidden])) {
+    box-sizing: border-box;
+    block-size: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px));
+  }
+
+  body:has(#panel-input:not([hidden])) .app-main {
+    flex: 1 1 0;
+    min-block-size: 0;
+    inline-size: 100%;
+    box-sizing: border-box;
+    padding-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #panel-input:not([hidden]) {
+    flex: 1 1 0;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #panel-input .card-touchpad {
+    flex: 1 1 0;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  #panel-input .pad-mode-bar {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  #panel-input .pad-mode-bar .seg-btn {
+    padding: 4px 8px;
+    font-size: 12px;
+    min-inline-size: 0;
+  }
+
   .touchpad-surface {
     position: relative;
-    min-block-size: clamp(248px, 44dvh, 370px);
+    box-sizing: border-box;
+    flex: 1 1 0;
+    block-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 140px;
     border-radius: 14px;
     border: 1px solid var(--border-strong);
     background-color: #131518;
@@ -748,9 +797,9 @@
     bottom: 0;
     z-index: 30;
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    padding: 6px max(12px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: 6px max(10px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
     background: rgba(18, 18, 20, 0.94);
     backdrop-filter: blur(16px);
     border-top: 1px solid var(--border);
@@ -760,13 +809,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: 6px;
+    min-inline-size: 0;
     min-block-size: 46px;
+    padding-inline: 6px;
     border: 1px solid transparent;
     border-radius: 12px;
     background: transparent;
     color: var(--text-muted);
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
     touch-action: manipulation;
@@ -1193,6 +1244,21 @@
     line-height: 1.4;
   }
 
+  .blocked-toast-action {
+    flex-shrink: 0;
+    min-block-size: var(--target-size);
+    padding: 6px 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.22);
+    color: #fef3c7;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+    white-space: nowrap;
+  }
+
   .blocked-toast-close {
     flex-shrink: 0;
     min-inline-size: var(--target-size);
@@ -1309,8 +1375,22 @@
   }
 
   .screen-inline-wrap {
+    flex: 1 1 0;
+    min-block-size: 0;
     display: grid;
-    gap: 10px;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .screen-inline-wrap > .screen-stage {
+    grid-row: 1;
+    aspect-ratio: auto;
+    min-block-size: 140px;
+    block-size: 100%;
+  }
+
+  .screen-inline-wrap > .screen-touch-bar {
+    grid-row: 2;
   }
 
   .screen-touch-bar {
@@ -1336,8 +1416,8 @@
 
   .screen-stage {
     position: relative;
-    min-block-size: 180px;
-    aspect-ratio: var(--stage-aspect, 16 / 10);
+    min-block-size: 100px;
+    block-size: 100%;
     inline-size: 100%;
     overflow: hidden;
     border-radius: 14px;
@@ -1449,8 +1529,15 @@
     block-size: 100%;
     padding: max(6px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) max(6px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
     gap: 6px;
+  }
+
+  .screen-kb-bar {
+    padding: 6px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--card);
   }
 
   .screen-dialog-bar {
@@ -1483,6 +1570,344 @@
     background: var(--accent-soft);
     border-color: var(--accent);
     color: #e0e7ff;
+  }
+
+  /* MockAxiom minimal Buy/Sell side rails */
+  .pad-trade-stage {
+    flex: 1 1 0;
+    min-block-size: 0;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="both"] {
+    grid-template-columns: clamp(64px, var(--axiom-side-width, 84px), 34%) minmax(80px, 1fr) clamp(64px, var(--axiom-side-width, 84px), 34%);
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="single-left"] {
+    grid-template-columns: clamp(64px, var(--axiom-side-width, 84px), 58%) minmax(80px, 1fr);
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="single-left"] > #touchpad {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="single-left"] > .axiom-side-btn {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="single-right"] {
+    grid-template-columns: minmax(80px, 1fr) clamp(64px, var(--axiom-side-width, 84px), 58%);
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="single-right"] > #touchpad {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="single-right"] > .axiom-side-btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .pad-trade-stage:has(> #touchpad[hidden]) {
+    display: none;
+  }
+
+  .pad-bar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-inline-start: auto;
+  }
+
+  .kb-toggle-btn {
+    inline-size: var(--target-size);
+    block-size: var(--target-size);
+    font-size: 17px;
+  }
+
+  .mouse-buttons {
+    flex-shrink: 0;
+  }
+
+  .kb-drawer {
+    flex-shrink: 0;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    display: grid;
+    gap: 7px;
+  }
+
+  .kb-drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .kb-drawer-head .seg-btn {
+    padding: 4px 10px;
+    font-size: 12px;
+    min-inline-size: 0;
+  }
+
+  .kb-close-btn {
+    min-inline-size: var(--target-size);
+    min-block-size: var(--target-size);
+    padding-inline: 10px;
+  }
+
+  .kb-quick-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .kb-quick-strip .btn {
+    flex: 1 1 auto;
+    min-block-size: 38px;
+    padding: 4px 7px;
+    font-size: 12px;
+  }
+
+  .site-card.is-active-site {
+    border-color: rgba(16, 185, 129, 0.55);
+  }
+
+  .site-actions-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .site-actions-row > :first-child {
+    flex: 1 1 0;
+  }
+
+  .axiom-top-controls {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .axiom-exit-pill {
+    flex-shrink: 0;
+    min-block-size: 36px;
+    padding: 4px 9px;
+    font-size: 12px;
+    border-color: rgba(99, 102, 241, 0.45);
+    background: var(--accent-soft);
+    color: #e0e7ff;
+  }
+
+  .axiom-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .axiom-status::before {
+    content: "";
+    inline-size: 6px;
+    block-size: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .axiom-status[data-state="ready"] {
+    color: #4ade80;
+    border-color: rgba(34, 197, 94, 0.35);
+    background: rgba(34, 197, 94, 0.12);
+  }
+
+  .axiom-status[data-state="idle"] {
+    color: #c7d2fe;
+    border-color: rgba(99, 102, 241, 0.38);
+    background: var(--accent-soft);
+  }
+
+  .axiom-status[data-state="warn"] {
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.35);
+    background: var(--warn-soft);
+  }
+
+  .axiom-status[data-state="busy"] {
+    color: #c7d2fe;
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .axiom-edit-btn {
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 9px;
+    min-block-size: 36px;
+    white-space: nowrap;
+  }
+
+  .axiom-edit-btn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: #e0e7ff;
+  }
+
+  .axiom-edit-inline {
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .axiom-preset-input {
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .axiom-preset-input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .axiom-side-btn {
+    block-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 84px;
+    padding: 10px 4px;
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    line-height: 1.15;
+    text-align: center;
+    touch-action: manipulation;
+  }
+
+  .axiom-btn-title {
+    font-size: 15px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+
+  .axiom-btn-sub {
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.9;
+    white-space: nowrap;
+  }
+
+  .btn-axiom-buy {
+    background: rgba(16, 185, 129, 0.18);
+    border: 1px solid rgba(16, 185, 129, 0.5);
+    color: #6ee7b7;
+  }
+
+  .btn-axiom-buy:active:not(:disabled) {
+    background: rgba(16, 185, 129, 0.34);
+  }
+
+  .btn-axiom-sell {
+    background: rgba(244, 63, 94, 0.18);
+    border: 1px solid rgba(244, 63, 94, 0.5);
+    color: #fda4af;
+  }
+
+  .btn-axiom-sell:active:not(:disabled) {
+    background: rgba(244, 63, 94, 0.34);
+  }
+
+  .btn-axiom-buy:disabled,
+  .btn-axiom-sell:disabled,
+  .axiom-edit-btn:disabled {
+    opacity: 0.42;
+    cursor: default;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  :root {
+    --nav-height: 44px;
+    --target-size: 38px;
+  }
+
+  .app-header {
+    padding-block: 3px;
+  }
+
+  .bottom-nav {
+    padding-block: 3px;
+    gap: 6px;
+  }
+
+  .nav-tab {
+    min-block-size: 38px;
+    font-size: 12px;
+  }
+
+  body:has(#panel-input:not([hidden])) .app-main {
+    max-inline-size: 100%;
+    padding: 4px max(10px, env(safe-area-inset-right, 0px)) 6px max(10px, env(safe-area-inset-left, 0px));
+  }
+
+  #panel-input .card-touchpad {
+    padding: 6px 8px;
+    gap: 5px;
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="both"] {
+    grid-template-columns: clamp(92px, var(--axiom-side-width, 108px), 26%) minmax(160px, 1fr) clamp(92px, var(--axiom-side-width, 108px), 26%);
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="single-left"] {
+    grid-template-columns: clamp(92px, var(--axiom-side-width, 118px), 36%) minmax(160px, 1fr);
+  }
+
+  .pad-trade-stage[data-has-token="true"][data-layout="single-right"] {
+    grid-template-columns: minmax(160px, 1fr) clamp(92px, var(--axiom-side-width, 118px), 36%);
+  }
+
+  .touchpad-surface {
+    min-block-size: 90px;
+  }
+
+  .axiom-side-btn {
+    min-block-size: 0;
+  }
+
+  .mouse-buttons .btn {
+    min-block-size: 36px;
+    padding-block: 4px;
+  }
+
+  .kb-drawer {
+    padding-top: 5px;
+    gap: 5px;
+  }
+
+  .kb-quick-strip .btn {
+    min-block-size: 32px;
   }
 }
 

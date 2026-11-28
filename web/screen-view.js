@@ -2,7 +2,7 @@ function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
 }
 
-export function createScreenViewport({ haptic, fullscreenApi, onStreamParamChange, onQuickMouseClick }) {
+export function createScreenViewport({ haptic, fullscreenApi, onStreamParamChange, onQuickMouseClick, onFullscreenClose }) {
   const screenInlineWrap = document.getElementById('screenInlineWrap');
   const screenStage = document.getElementById('screenStage');
   const screenRotator = document.getElementById('screenRotator');
@@ -46,15 +46,18 @@ export function createScreenViewport({ haptic, fullscreenApi, onStreamParamChang
   let badgeTimer = null;
   let rippleTimer = null;
 
-  function reparentStage(targetParent) {
-    if (!targetParent || !screenStage || screenStage.parentElement === targetParent) return;
+  function reparentStage(targetParent, prepend = false) {
+    if (!targetParent || !screenStage) return;
+    const beforeNode = prepend ? targetParent.firstElementChild : null;
+    if (prepend && screenStage === targetParent.firstElementChild) return;
+    if (!prepend && screenStage.parentElement === targetParent) return;
     if ('moveBefore' in Element.prototype) {
       try {
-        targetParent.moveBefore(screenStage, null);
+        targetParent.moveBefore(screenStage, beforeNode);
         return;
       } catch {}
     }
-    targetParent.appendChild(screenStage);
+    targetParent.insertBefore(screenStage, beforeNode);
   }
 
   function showBadge(text, sticky = false) {
@@ -276,12 +279,13 @@ export function createScreenViewport({ haptic, fullscreenApi, onStreamParamChang
     isFullscreen = false;
 
     if (screenDialog) screenDialog.hidden = true;
+    onFullscreenClose?.();
     void fullscreenApi?.exitForScreen?.();
     if (typeof screen?.orientation?.unlock === 'function') {
       try { screen.orientation.unlock(); } catch {}
     }
     setRotated(false);
-    reparentStage(screenInlineWrap);
+    reparentStage(screenInlineWrap, true);
     requestAnimationFrame(layoutFit);
     onStreamParamChange?.();
   }
@@ -352,6 +356,8 @@ export function createScreenViewport({ haptic, fullscreenApi, onStreamParamChang
   if (typeof ResizeObserver === 'function' && screenStage) {
     new ResizeObserver(() => layoutFit()).observe(screenStage);
   }
+  window.addEventListener('orientationchange', () => requestAnimationFrame(layoutFit));
+  window.addEventListener('resize', () => requestAnimationFrame(layoutFit));
 
   return {
     screenStage,
