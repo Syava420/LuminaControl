@@ -20,6 +20,8 @@ public static class SystemInputController
     private const uint MouseEventFRightDown = 0x0008;
     private const uint MouseEventFRightUp = 0x0010;
     private const uint MouseEventFWheel = 0x0800;
+    private const uint MouseEventFVirtualDesk = 0x4000;
+    private const uint MouseEventFAbsolute = 0x8000;
 
     private static readonly Dictionary<string, ushort> KeyMap = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -152,6 +154,73 @@ public static class SystemInputController
                 return !blocked;
             default:
                 return false;
+        }
+    }
+
+    public static bool MoveOrActAtScreenNorm(int monitorIndex, double normX, double normY, string action, out bool blocked)
+    {
+        blocked = false;
+        if (!ScreenMirrorController.TryResolvePixelPoint(
+                monitorIndex,
+                normX,
+                normY,
+                out int px,
+                out int py,
+                out int vLeft,
+                out int vTop,
+                out int vWidth,
+                out int vHeight))
+        {
+            return false;
+        }
+
+        int absX = Math.Clamp((int)Math.Floor(((px - vLeft + 0.5) * 65536.0) / Math.Max(1, vWidth)), 0, 65535);
+        int absY = Math.Clamp((int)Math.Floor(((py - vTop + 0.5) * 65536.0) / Math.Max(1, vHeight)), 0, 65535);
+
+        IntPtr prevDpi = IntPtr.Zero;
+        try
+        {
+            prevDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            var moveInput = new INPUT
+            {
+                Type = InputMouse,
+                Data = new InputUnion
+                {
+                    Mouse = new MOUSEINPUT
+                    {
+                        Dx = absX,
+                        Dy = absY,
+                        DwFlags = MouseEventFMove | MouseEventFAbsolute | MouseEventFVirtualDesk
+                    }
+                }
+            };
+
+            if (!InjectInputs([moveInput]))
+            {
+                blocked = true;
+                return false;
+            }
+
+            string normalized = (action ?? "move").Trim().ToLowerInvariant();
+            if (normalized == "move")
+                return true;
+
+            return normalized switch
+            {
+                "click" or "left" => ClickMouse("left", out blocked),
+                "double" => ClickMouse("double", out blocked),
+                "right" => ClickMouse("right", out blocked),
+                "down" => MouseDown("left", out blocked),
+                "up" => MouseUp("left", out blocked),
+                _ => false
+            };
+        }
+        finally
+        {
+            if (prevDpi != IntPtr.Zero)
+            {
+                try { SetThreadDpiAwarenessContext(prevDpi); } catch { }
+            }
         }
     }
 
@@ -361,6 +430,9 @@ public static class SystemInputController
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct INPUT

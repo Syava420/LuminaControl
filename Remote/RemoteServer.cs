@@ -26,7 +26,7 @@ public sealed record RemoteStateDto(
     string PowerProfile
 );
 
-public sealed class RemoteServer : IDisposable
+public sealed partial class RemoteServer : IDisposable
 {
     private const string WebSocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -40,6 +40,7 @@ public sealed class RemoteServer : IDisposable
             ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
             ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8"),
             ["/display.js"] = ("web.display.js", "application/javascript; charset=utf-8"),
+            ["/screen.js"] = ("web.screen.js", "application/javascript; charset=utf-8"),
             ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
             ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
             ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png")
@@ -336,6 +337,12 @@ public sealed class RemoteServer : IDisposable
             return;
         }
 
+        if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            await TryHandleScreenGetAsync(stream, req, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
         if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase))
         {
             using var doc = HttpHelper.ParseJsonBody(req.Body);
@@ -381,6 +388,7 @@ public sealed class RemoteServer : IDisposable
                 {
                     _gamma.ReapplyAll();
                     _onRefreshMonitors();
+                    BroadcastScreenDisplays();
                 });
                 int code = ok ? 200 : 400;
                 await HttpHelper.WriteJsonAsync(stream, code, ok ? "OK" : "Bad Request", new { ok, mode }, ct).ConfigureAwait(false);
@@ -537,7 +545,7 @@ public sealed class RemoteServer : IDisposable
                 return true;
             }
             default:
-                return false;
+                return await TryHandleScreenPostAsync(stream, path, root, ct).ConfigureAwait(false);
         }
     }
 
@@ -642,8 +650,25 @@ public sealed class RemoteServer : IDisposable
                 {
                     SystemInputController.ClickMouse(GetString(root, "button", "left"), out bool blocked);
                     if (blocked) NotifyInputBlocked();
+                    else NudgeActiveScreenStreams();
                     break;
                 }
+
+                case "mouse_at":
+                {
+                    int mon = GetInt(root, "monitor", 0);
+                    double nx = GetDouble(root, "x", 0.5);
+                    double ny = GetDouble(root, "y", 0.5);
+                    string action = GetString(root, "action", "click");
+                    SystemInputController.MoveOrActAtScreenNorm(mon, nx, ny, action, out bool blocked);
+                    if (blocked) NotifyInputBlocked();
+                    else NudgeActiveScreenStreams();
+                    break;
+                }
+
+                case "screen_stream":
+                    HandleScreenStreamCommand(sender, root);
+                    break;
 
                 case "mouse_down":
                 {
@@ -660,16 +685,21 @@ public sealed class RemoteServer : IDisposable
                     sender.TrackButtonUp(btn);
                     SystemInputController.MouseUp(btn, out bool blocked);
                     if (blocked) NotifyInputBlocked();
+                    else NudgeActiveScreenStreams();
                     break;
                 }
                 case "mouse_scroll":
                     if (!SystemInputController.ScrollMouse(GetInt(root, "delta")))
                         NotifyInputBlocked();
+                    else
+                        NudgeActiveScreenStreams();
                     break;
 
                 case "mouse_zoom":
                     if (!SystemInputController.ZoomMouse(GetInt(root, "delta")))
                         NotifyInputBlocked();
+                    else
+                        NudgeActiveScreenStreams();
                     break;
 
                 case "brightness":
@@ -691,6 +721,7 @@ public sealed class RemoteServer : IDisposable
                     {
                         _gamma.ReapplyAll();
                         _onRefreshMonitors();
+                        BroadcastScreenDisplays();
                     });
                     break;
 
@@ -723,6 +754,7 @@ public sealed class RemoteServer : IDisposable
                 {
                     SystemInputController.SendKey(GetString(root, "key"), out bool blocked);
                     if (blocked) NotifyInputBlocked();
+                    else NudgeActiveScreenStreams();
                     break;
                 }
 
@@ -730,12 +762,15 @@ public sealed class RemoteServer : IDisposable
                 {
                     HandleTextCommand(GetString(root, "text"), GetString(root, "mode", "type"), GetBool(root, "pressEnter"), out bool blocked);
                     if (blocked) NotifyInputBlocked();
+                    else NudgeActiveScreenStreams();
                     break;
                 }
 
                 case "diff":
                     if (!SystemInputController.ApplyLiveDiff(GetInt(root, "erase"), GetString(root, "text"), GetBool(root, "pressEnter")))
                         NotifyInputBlocked();
+                    else
+                        NudgeActiveScreenStreams();
                     break;
 
                 case "power":
@@ -936,9 +971,10 @@ public sealed class RemoteServer : IDisposable
         if (_disposed) return;
         _disposed = true;
         Stop();
+        _captureGate.Dispose();
     }
 
-    private sealed class WsClient(WebSocket socket, TcpClient tcp) : IDisposable
+    private sealed partial class WsClient(WebSocket socket, TcpClient tcp) : IDisposable
     {
         private readonly SemaphoreSlim _sendLock = new(1, 1);
         private readonly HashSet<string> _heldButtons = new(StringComparer.OrdinalIgnoreCase);
@@ -977,17 +1013,23 @@ public sealed class RemoteServer : IDisposable
             }
         }
 
-        public async Task SendJsonAsync(object payload, CancellationToken ct)
+        public Task SendJsonAsync(object payload, CancellationToken ct)
+        {
+            if (_disposed || socket.State != WebSocketState.Open) return Task.CompletedTask;
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(payload, HttpHelper.JsonOptions);
+            return SendBytesAsync(bytes, WebSocketMessageType.Text, ct);
+        }
+
+        private async Task SendBytesAsync(byte[] bytes, WebSocketMessageType messageType, CancellationToken ct)
         {
             if (_disposed || socket.State != WebSocketState.Open) return;
 
-            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(payload, HttpHelper.JsonOptions);
             await _sendLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
                 if (!_disposed && socket.State == WebSocketState.Open)
                 {
-                    await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+                    await socket.SendAsync(new ArraySegment<byte>(bytes), messageType, true, ct).ConfigureAwait(false);
                 }
             }
             catch { }
@@ -999,6 +1041,7 @@ public sealed class RemoteServer : IDisposable
 
         public async Task CloseAsync(string reason)
         {
+            StopScreenStream();
             ReleaseAllHeldButtons();
             if (_disposed) return;
             try
@@ -1015,6 +1058,7 @@ public sealed class RemoteServer : IDisposable
 
         public void Dispose()
         {
+            StopScreenStream();
             ReleaseAllHeldButtons();
             if (_disposed) return;
             _disposed = true;

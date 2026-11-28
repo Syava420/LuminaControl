@@ -75,6 +75,23 @@ public static class DisplayTopologyController
         }
     }
 
+    internal static bool IsInternalDisplayDevice(string gdiDevice)
+    {
+        if (string.IsNullOrWhiteSpace(gdiDevice)) return false;
+        HashSet<string> internalPnpIds = ReadInternalPnpIds();
+        if (internalPnpIds.Count == 0) return false;
+
+        var mon = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+        if (EnumDisplayDevices(gdiDevice, 0, ref mon, 0) &&
+            (mon.StateFlags & EddAttachedToDesktop) != 0)
+        {
+            string? pnp = ExtractPnpSegment(mon.DeviceID);
+            if (!string.IsNullOrEmpty(pnp) && internalPnpIds.Contains(pnp))
+                return true;
+        }
+        return false;
+    }
+
     private static bool IsOnlyExternalDisplayActive()
     {
         HashSet<string> internalPnpIds = ReadInternalPnpIds();

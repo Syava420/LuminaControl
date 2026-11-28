@@ -171,6 +171,7 @@ public sealed class RemoteManager : IDisposable
                 }
                 DisplayGamma.ReapplyAll();
                 OnRefreshMonitorsRequested?.Invoke();
+                Server.BroadcastScreenDisplays();
                 StateUpdated?.Invoke();
             }, null, delayMs, Timeout.Infinite);
         }

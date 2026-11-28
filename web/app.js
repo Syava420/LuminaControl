@@ -3,6 +3,7 @@ import { initTouchpad } from './touchpad.js';
 import { initKeyboard } from './keyboard.js';
 import { initDevices } from './devices.js';
 import { initDisplayControls } from './display.js';
+import { initScreenView } from './screen.js';
 
 const urlParams = new URLSearchParams(location.search);
 const urlToken = urlParams.get('token');
@@ -56,6 +57,7 @@ let isDraggingVolume = false;
 let touchpadApi = null;
 let devicesApi = null;
 let displayApi = null;
+let screenApi = null;
 
 function syncSliderVisual(slider, customText) {
   if (!slider) return;
@@ -262,6 +264,7 @@ function connectWebSocket() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`;
   const socket = new WebSocket(wsUrl);
+  socket.binaryType = 'arraybuffer';
   ws = socket;
 
   socket.addEventListener('open', () => {
@@ -270,12 +273,17 @@ function connectWebSocket() {
     reconnectDelay = 500;
     setStatus('connected', 'Подключено');
     startHeartbeat();
+    screenApi?.onSocketConnected();
   });
 
   socket.addEventListener('message', (ev) => {
     if (ws !== socket) return;
     lastInboundAt = Date.now();
     clearTimeout(pongTimeout);
+    if (ev.data instanceof ArrayBuffer) {
+      screenApi?.handleBinaryFrame(ev.data);
+      return;
+    }
     try {
       const msg = JSON.parse(ev.data);
       if (msg.type === 'state') applyFullState(msg.data);
@@ -283,6 +291,8 @@ function connectWebSocket() {
       else if (msg.type === 'timer') renderTimer(msg.data);
       else if (msg.type === 'night') displayApi?.renderNight(msg.data);
       else if (msg.type === 'power_profile') displayApi?.renderPowerProfile(msg.data?.profile);
+      else if (msg.type === 'screen_displays') screenApi?.setDisplays(msg.data);
+      else if (msg.type === 'screen_error') screenApi?.handleScreenError(msg.data?.message);
       else if (msg.type === 'input_blocked') showBlockedNotice(msg.data?.message);
     } catch {}
   });
@@ -407,6 +417,15 @@ touchpadApi = initTouchpad({
   getPrefs: () => prefs,
   ensureAlive,
   haptic
+});
+
+screenApi = initScreenView({
+  sendWs,
+  sendReliable,
+  getPrefs: () => prefs,
+  ensureAlive,
+  haptic,
+  onModeChange: () => touchpadApi?.releaseHeldMouse()
 });
 
 initKeyboard({
@@ -569,11 +588,13 @@ document.querySelectorAll('.nav-tab').forEach(tab => {
     if (target !== 'input') {
       touchpadApi?.releaseHeldMouse();
     }
+    screenApi?.setInputTabActive(target === 'input');
   });
 });
 
 // Resume / connectivity recovery triggers
 function handleResume() {
+  screenApi?.handleVisibilityChange();
   if (document.visibilityState === 'visible') {
     ensureAlive();
     refreshHttpState();
@@ -582,6 +603,7 @@ function handleResume() {
 
 document.addEventListener('visibilitychange', handleResume);
 window.addEventListener('pageshow', handleResume);
+window.addEventListener('pagehide', () => screenApi?.handleVisibilityChange());
 window.addEventListener('focus', handleResume);
 window.addEventListener('online', () => {
   reconnectDelay = 500;

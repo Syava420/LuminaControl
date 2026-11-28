@@ -16,6 +16,7 @@ internal sealed record ParsedHttpRequest(
     string Method,
     string Path,
     string? Token,
+    Dictionary<string, string> Query,
     Dictionary<string, string> Headers,
     byte[] Body,
     bool IsWebSocketUpgrade
@@ -71,6 +72,7 @@ internal static class HttpHelper
         string rawTarget = requestLine[1];
         string path = rawTarget;
         string? queryToken = null;
+        var queryDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         int qIdx = rawTarget.IndexOf('?');
         if (qIdx >= 0)
@@ -80,10 +82,15 @@ internal static class HttpHelper
             foreach (string pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
             {
                 int eq = pair.IndexOf('=');
-                if (eq > 0 && string.Equals(pair[..eq], "token", StringComparison.OrdinalIgnoreCase))
+                if (eq > 0)
                 {
-                    queryToken = Uri.UnescapeDataString(pair[(eq + 1)..]);
-                    break;
+                    string key = Uri.UnescapeDataString(pair[..eq]);
+                    string val = Uri.UnescapeDataString(pair[(eq + 1)..]);
+                    queryDict[key] = val;
+                    if (string.Equals(key, "token", StringComparison.OrdinalIgnoreCase))
+                    {
+                        queryToken = val;
+                    }
                 }
             }
         }
@@ -126,7 +133,7 @@ internal static class HttpHelper
         bool isWs = headers.TryGetValue("upgrade", out string? upg) &&
                     string.Equals(upg, "websocket", StringComparison.OrdinalIgnoreCase);
 
-        return new ParsedHttpRequest(method, path, authToken, headers, body, isWs);
+        return new ParsedHttpRequest(method, path, authToken, queryDict, headers, body, isWs);
     }
 
     private static string? ExtractToken(string? queryToken, Dictionary<string, string> headers)
