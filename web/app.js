@@ -524,7 +524,7 @@ axiomApi = initAxiomPad({
   }
 });
 
-const fullscreenApi = initFullscreen({
+initFullscreen({
   buttonEl: fullscreenBtn,
   enterIconEl: fullscreenIconEnter,
   exitIconEl: fullscreenIconExit,
@@ -539,7 +539,6 @@ screenApi = initScreenView({
   getPrefs: () => prefs,
   ensureAlive,
   haptic,
-  fullscreenApi,
   onModeChange: () => touchpadApi?.releaseHeldMouse(),
   onFullscreenClose: () => keyboardApi?.closeScreenKb()
 });

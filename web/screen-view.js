@@ -2,7 +2,7 @@ function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
 }
 
-export function createScreenViewport({ haptic, fullscreenApi, onStreamParamChange, onQuickMouseClick, onFullscreenClose }) {
+export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouseClick, onFullscreenClose }) {
   const screenInlineWrap = document.getElementById('screenInlineWrap');
   const screenStage = document.getElementById('screenStage');
   const screenRotator = document.getElementById('screenRotator');
@@ -280,7 +280,6 @@ export function createScreenViewport({ haptic, fullscreenApi, onStreamParamChang
 
     if (screenDialog) screenDialog.hidden = true;
     onFullscreenClose?.();
-    void fullscreenApi?.exitForScreen?.();
     if (typeof screen?.orientation?.unlock === 'function') {
       try { screen.orientation.unlock(); } catch {}
     }
@@ -326,8 +325,6 @@ export function createScreenViewport({ haptic, fullscreenApi, onStreamParamChang
     isFullscreen = true;
     reparentStage(screenFullHost);
     screenDialog.hidden = false;
-
-    await fullscreenApi?.enterForScreen?.(() => closeScreenFullscreen());
 
     if (typeof screen?.orientation?.lock === 'function') {
       try { await screen.orientation.lock('landscape'); } catch {}

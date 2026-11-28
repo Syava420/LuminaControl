@@ -10,16 +10,7 @@ export function initFullscreen({
     document.fullscreenEnabled &&
     typeof document.documentElement?.requestFullscreen === 'function'
   );
-  const isStandalone = () =>
-    window.matchMedia('(display-mode: standalone)').matches ||
-    window.navigator.standalone === true;
-
-  let suppressedThisSession = false;
-  let screenOwnerActive = false;
-  let enteredByScreenOnly = false;
-  let onScreenOsExit = null;
   let pendingRequest = null;
-  let wasOsFullscreen = Boolean(document.fullscreenElement);
 
   function syncUi() {
     if (!buttonEl) return;
@@ -67,27 +58,15 @@ export function initFullscreen({
     syncUi();
   }
 
-  function handleUserGesture(event) {
-    if (!supported || suppressedThisSession || isStandalone()) return;
-    if (document.fullscreenElement) return;
-    if (event.target instanceof Element && event.target.closest('#fullscreenBtn')) return;
-    void requestOsFullscreen();
-  }
-
   if (supported) {
-    document.addEventListener('pointerup', handleUserGesture, true);
-    document.addEventListener('click', handleUserGesture, true);
-
+    // Only enter/exit OS fullscreen on explicit header button click so Chrome does not keep popping its exit banner.
     buttonEl?.addEventListener('click', async () => {
       haptic?.();
       if (document.fullscreenElement) {
-        suppressedThisSession = true;
-        enteredByScreenOnly = false;
         await exitOsFullscreen();
         return;
       }
 
-      suppressedThisSession = false;
       const ok = await requestOsFullscreen();
       if (!ok) {
         showToast?.('Полный экран заблокирован браузером');
@@ -96,22 +75,6 @@ export function initFullscreen({
 
     document.addEventListener('fullscreenchange', () => {
       const active = Boolean(document.fullscreenElement);
-      if (wasOsFullscreen && !active) {
-        if (screenOwnerActive) {
-          const forceClose = onScreenOsExit;
-          const wasScreenOnly = enteredByScreenOnly;
-          screenOwnerActive = false;
-          enteredByScreenOnly = false;
-          onScreenOsExit = null;
-          if (!wasScreenOnly) {
-            suppressedThisSession = true;
-          }
-          forceClose?.();
-        } else {
-          suppressedThisSession = true;
-        }
-      }
-      wasOsFullscreen = active;
       syncUi();
       onFullscreenChange?.(active);
     });
@@ -119,26 +82,5 @@ export function initFullscreen({
 
   syncUi();
 
-  return {
-    syncUi,
-    enterForScreen: async (onForceClose) => {
-      const hadOsFullscreen = Boolean(document.fullscreenElement || (pendingRequest && !suppressedThisSession));
-      screenOwnerActive = true;
-      onScreenOsExit = onForceClose;
-      enteredByScreenOnly = !hadOsFullscreen;
-      if (!document.fullscreenElement) {
-        const ok = await requestOsFullscreen();
-        if (!ok) enteredByScreenOnly = false;
-      }
-    },
-    exitForScreen: async () => {
-      const shouldExit = enteredByScreenOnly;
-      screenOwnerActive = false;
-      enteredByScreenOnly = false;
-      onScreenOsExit = null;
-      if (shouldExit) {
-        await exitOsFullscreen();
-      }
-    }
-  };
+  return { syncUi };
 }

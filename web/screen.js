@@ -9,7 +9,6 @@ export function initScreenView({
   getPrefs,
   ensureAlive,
   haptic,
-  fullscreenApi,
   onModeChange,
   onFullscreenClose
 }) {
@@ -67,7 +66,6 @@ export function initScreenView({
 
   const viewport = createScreenViewport({
     haptic,
-    fullscreenApi,
     onStreamParamChange: () => syncStreamState(),
     onQuickMouseClick: (btn) => sendMouseClick(btn),
     onFullscreenClose
