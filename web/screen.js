@@ -9,6 +9,7 @@ export function initScreenView({
   getPrefs,
   ensureAlive,
   haptic,
+  fullscreenApi,
   onModeChange
 }) {
   const modeBtns = document.querySelectorAll('[data-pad-view]');
@@ -65,6 +66,7 @@ export function initScreenView({
 
   const viewport = createScreenViewport({
     haptic,
+    fullscreenApi,
     onStreamParamChange: () => syncStreamState(),
     onQuickMouseClick: (btn) => sendMouseClick(btn)
   });
@@ -428,6 +430,7 @@ export function initScreenView({
       }
     },
     onSocketConnected: () => syncStreamState(),
+    handleViewportFullscreenChange: () => viewport.handleFullscreenChange?.(),
     isScreenModeActive: () => isScreenMode
   };
 }

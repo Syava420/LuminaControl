@@ -1,4 +1,5 @@
 import { initSettings, attachDialogLightDismissFallback } from './settings.js';
+import { initFullscreen } from './fullscreen.js';
 import { initTouchpad } from './touchpad.js';
 import { initKeyboard } from './keyboard.js';
 import { initDevices } from './devices.js';
@@ -422,12 +423,22 @@ touchpadApi = initTouchpad({
   haptic
 });
 
+const fullscreenApi = initFullscreen({
+  buttonEl: fullscreenBtn,
+  enterIconEl: fullscreenIconEnter,
+  exitIconEl: fullscreenIconExit,
+  haptic,
+  showToast,
+  onFullscreenChange: () => screenApi?.handleViewportFullscreenChange?.()
+});
+
 screenApi = initScreenView({
   sendWs,
   sendReliable,
   getPrefs: () => prefs,
   ensureAlive,
   haptic,
+  fullscreenApi,
   onModeChange: () => touchpadApi?.releaseHeldMouse()
 });
 
@@ -443,41 +454,6 @@ devicesApi = initDevices({
   haptic,
   showToast
 });
-
-function syncFullscreenBtn() {
-  if (!fullscreenBtn) return;
-  const active = Boolean(document.fullscreenElement);
-  fullscreenBtn.setAttribute('aria-pressed', String(active));
-  fullscreenBtn.classList.toggle('is-active', active);
-  if (fullscreenIconEnter) fullscreenIconEnter.hidden = active;
-  if (fullscreenIconExit) fullscreenIconExit.hidden = !active;
-}
-
-if (fullscreenBtn) {
-  if (!document.fullscreenEnabled || typeof document.documentElement?.requestFullscreen !== 'function') {
-    fullscreenBtn.hidden = true;
-  } else {
-    fullscreenBtn.addEventListener('click', async () => {
-      haptic();
-      try {
-        if (document.fullscreenElement) {
-          await document.exitFullscreen();
-        } else {
-          try {
-            await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-          } catch {
-            await document.documentElement.requestFullscreen();
-          }
-        }
-      } catch {
-        showToast('Полный экран заблокирован браузером');
-      }
-      syncFullscreenBtn();
-    });
-    document.addEventListener('fullscreenchange', syncFullscreenBtn);
-    syncFullscreenBtn();
-  }
-}
 
 statusBtn.addEventListener('click', () => {
   haptic();

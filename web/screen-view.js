@@ -2,7 +2,7 @@ function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
 }
 
-export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouseClick }) {
+export function createScreenViewport({ haptic, fullscreenApi, onStreamParamChange, onQuickMouseClick }) {
   const screenInlineWrap = document.getElementById('screenInlineWrap');
   const screenStage = document.getElementById('screenStage');
   const screenRotator = document.getElementById('screenRotator');
@@ -26,7 +26,6 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
   const ctx = screenCanvas?.getContext('2d', { alpha: false });
 
   let isFullscreen = false;
-  let screenEnteredOsFullscreen = false;
   let isRotated90 = false;
 
   let imgWidth = 960;
@@ -275,13 +274,9 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
   function closeScreenFullscreen() {
     if (!isFullscreen) return;
     isFullscreen = false;
-    const shouldExitOs = screenEnteredOsFullscreen;
-    screenEnteredOsFullscreen = false;
 
     if (screenDialog) screenDialog.hidden = true;
-    if (shouldExitOs && document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-      document.exitFullscreen().catch(() => {});
-    }
+    void fullscreenApi?.exitForScreen?.();
     if (typeof screen?.orientation?.unlock === 'function') {
       try { screen.orientation.unlock(); } catch {}
     }
@@ -324,20 +319,11 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
   screenExpandBtn?.addEventListener('click', async () => {
     if (!screenDialog || !screenFullHost || !screenStage) return;
     haptic();
-    const hadOsFullscreen = Boolean(document.fullscreenElement);
-    screenEnteredOsFullscreen = false;
     isFullscreen = true;
     reparentStage(screenFullHost);
     screenDialog.hidden = false;
 
-    if (!hadOsFullscreen && typeof document.documentElement?.requestFullscreen === 'function') {
-      try {
-        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-      } catch {
-        try { await document.documentElement.requestFullscreen(); } catch {}
-      }
-      screenEnteredOsFullscreen = document.fullscreenElement === document.documentElement;
-    }
+    await fullscreenApi?.enterForScreen?.(() => closeScreenFullscreen());
 
     if (typeof screen?.orientation?.lock === 'function') {
       try { await screen.orientation.lock('landscape'); } catch {}
@@ -354,21 +340,14 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
     }
   });
 
-  document.addEventListener('fullscreenchange', () => {
-    const active = Boolean(document.fullscreenElement);
-    if (isFullscreen && screenEnteredOsFullscreen && !active) {
-      screenEnteredOsFullscreen = false;
-      closeScreenFullscreen();
-      return;
+  function handleFullscreenChange() {
+    if (!isFullscreen) return;
+    if (window.innerWidth > window.innerHeight && isRotated90) {
+      setRotated(false);
+    } else {
+      requestAnimationFrame(layoutFit);
     }
-    if (isFullscreen) {
-      if (window.innerWidth > window.innerHeight && isRotated90) {
-        setRotated(false);
-      } else {
-        requestAnimationFrame(layoutFit);
-      }
-    }
-  });
+  }
 
   if (typeof ResizeObserver === 'function' && screenStage) {
     new ResizeObserver(() => layoutFit()).observe(screenStage);
@@ -389,6 +368,7 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
     applyPinchAndPan,
     setHint,
     handleScreenError,
+    handleFullscreenChange,
     enqueueJpegSlice
   };
 }

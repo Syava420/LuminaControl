@@ -35,6 +35,7 @@ public sealed partial class RemoteServer : IDisposable
         {
             ["/style.css"] = ("web.style.css", "text/css; charset=utf-8"),
             ["/app.js"] = ("web.app.js", "application/javascript; charset=utf-8"),
+            ["/fullscreen.js"] = ("web.fullscreen.js", "application/javascript; charset=utf-8"),
             ["/touchpad.js"] = ("web.touchpad.js", "application/javascript; charset=utf-8"),
             ["/keyboard.js"] = ("web.keyboard.js", "application/javascript; charset=utf-8"),
             ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
