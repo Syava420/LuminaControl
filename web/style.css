@@ -154,6 +154,12 @@
     transform: scale(0.96);
   }
 
+  .icon-btn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: #e0e7ff;
+  }
+
   .status-pill {
     display: inline-flex;
     align-items: center;
@@ -1426,17 +1432,15 @@
     100% { opacity: 0; transform: translate(-50%, -50%) scale(1.65); }
   }
 
-  dialog.screen-dialog {
+  .screen-dialog {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
     box-sizing: border-box;
     margin: 0;
-    inset: 0;
     inline-size: 100dvw;
-    max-inline-size: 100dvw;
     block-size: 100dvh;
-    max-block-size: 100dvh;
     overflow: hidden;
-    border: 0;
-    border-radius: 0;
     background: #08090b;
   }
 
@@ -1479,6 +1483,12 @@
     background: var(--accent-soft);
     border-color: var(--accent);
     color: #e0e7ff;
+  }
+}
+
+@media (max-width: 440px) {
+  .brand-pc {
+    display: none;
   }
 }
 

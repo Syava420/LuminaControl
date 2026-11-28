@@ -1,5 +1,3 @@
-import { attachDialogLightDismissFallback } from './settings.js';
-
 function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
 }
@@ -23,11 +21,12 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
   const screenFullLeftBtn = document.getElementById('screenFullLeftBtn');
   const screenFullDoubleBtn = document.getElementById('screenFullDoubleBtn');
   const screenFullRightBtn = document.getElementById('screenFullRightBtn');
+  const screenCloseBtn = document.getElementById('screenCloseBtn');
 
   const ctx = screenCanvas?.getContext('2d', { alpha: false });
 
   let isFullscreen = false;
-  let osFullscreenActive = false;
+  let screenEnteredOsFullscreen = false;
   let isRotated90 = false;
 
   let imgWidth = 960;
@@ -273,11 +272,14 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
     processDecodeQueue();
   }
 
-  function exitFullscreenCleanup() {
+  function closeScreenFullscreen() {
     if (!isFullscreen) return;
     isFullscreen = false;
-    osFullscreenActive = false;
-    if (document.fullscreenElement === screenDialog && typeof document.exitFullscreen === 'function') {
+    const shouldExitOs = screenEnteredOsFullscreen;
+    screenEnteredOsFullscreen = false;
+
+    if (screenDialog) screenDialog.hidden = true;
+    if (shouldExitOs && document.fullscreenElement && typeof document.exitFullscreen === 'function') {
       document.exitFullscreen().catch(() => {});
     }
     if (typeof screen?.orientation?.unlock === 'function') {
@@ -314,39 +316,51 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
     haptic();
     onQuickMouseClick?.('right');
   });
+  screenCloseBtn?.addEventListener('click', () => {
+    haptic();
+    closeScreenFullscreen();
+  });
 
   screenExpandBtn?.addEventListener('click', async () => {
     if (!screenDialog || !screenFullHost || !screenStage) return;
     haptic();
+    const hadOsFullscreen = Boolean(document.fullscreenElement);
+    screenEnteredOsFullscreen = false;
     isFullscreen = true;
-    osFullscreenActive = false;
     reparentStage(screenFullHost);
-    if (!screenDialog.open) {
-      screenDialog.showModal();
+    screenDialog.hidden = false;
+
+    if (!hadOsFullscreen && typeof document.documentElement?.requestFullscreen === 'function') {
+      try {
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      } catch {
+        try { await document.documentElement.requestFullscreen(); } catch {}
+      }
+      screenEnteredOsFullscreen = document.fullscreenElement === document.documentElement;
     }
-    if (typeof screenDialog.requestFullscreen === 'function') {
-      try { await screenDialog.requestFullscreen(); } catch {}
-    }
-    osFullscreenActive = document.fullscreenElement === screenDialog;
+
     if (typeof screen?.orientation?.lock === 'function') {
       try { await screen.orientation.lock('landscape'); } catch {}
     }
     setRotated(window.innerHeight > window.innerWidth * 1.1);
+    requestAnimationFrame(layoutFit);
     onStreamParamChange?.();
   });
 
-  screenDialog?.addEventListener('close', () => {
-    screenDialog.returnValue = '';
-    exitFullscreenCleanup();
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isFullscreen) {
+      e.preventDefault();
+      closeScreenFullscreen();
+    }
   });
 
   document.addEventListener('fullscreenchange', () => {
-    const active = document.fullscreenElement === screenDialog;
-    if (isFullscreen && osFullscreenActive && !active && screenDialog?.open) {
-      screenDialog.close();
+    const active = Boolean(document.fullscreenElement);
+    if (isFullscreen && screenEnteredOsFullscreen && !active) {
+      screenEnteredOsFullscreen = false;
+      closeScreenFullscreen();
       return;
     }
-    osFullscreenActive = active;
     if (isFullscreen) {
       if (window.innerWidth > window.innerHeight && isRotated90) {
         setRotated(false);
@@ -356,7 +370,6 @@ export function createScreenViewport({ haptic, onStreamParamChange, onQuickMouse
     }
   });
 
-  attachDialogLightDismissFallback(screenDialog);
   if (typeof ResizeObserver === 'function' && screenStage) {
     new ResizeObserver(() => layoutFit()).observe(screenStage);
   }

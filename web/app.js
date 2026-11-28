@@ -17,6 +17,9 @@ if (manifestLink && token && !manifestLink.getAttribute('href')?.includes('token
 }
 
 const pcNameEl = document.getElementById('pcName');
+const fullscreenBtn = document.getElementById('fullscreenBtn');
+const fullscreenIconEnter = document.getElementById('fullscreenIconEnter');
+const fullscreenIconExit = document.getElementById('fullscreenIconExit');
 const statusBtn = document.getElementById('statusBtn');
 const statusLabel = document.getElementById('statusLabel');
 const volumeSlider = document.getElementById('volumeSlider');
@@ -104,7 +107,7 @@ function scheduleBlockedAutoHide() {
 }
 
 function showBlockedNotice(msg) {
-  if (!blockedToast || document.querySelector('dialog[open]')) return;
+  if (!blockedToast || document.querySelector('dialog[open]') || !document.getElementById('screenDialog')?.hidden) return;
   blockedToastText.textContent =
     msg || 'Окно защищено Windows (UAC или права администратора) — нажмите на обычное окно или запустите LuminaControl от админа';
   if (!blockedToast.matches(':popover-open') && !blockedToast.classList.contains('is-open')) {
@@ -440,6 +443,41 @@ devicesApi = initDevices({
   haptic,
   showToast
 });
+
+function syncFullscreenBtn() {
+  if (!fullscreenBtn) return;
+  const active = Boolean(document.fullscreenElement);
+  fullscreenBtn.setAttribute('aria-pressed', String(active));
+  fullscreenBtn.classList.toggle('is-active', active);
+  if (fullscreenIconEnter) fullscreenIconEnter.hidden = active;
+  if (fullscreenIconExit) fullscreenIconExit.hidden = !active;
+}
+
+if (fullscreenBtn) {
+  if (!document.fullscreenEnabled || typeof document.documentElement?.requestFullscreen !== 'function') {
+    fullscreenBtn.hidden = true;
+  } else {
+    fullscreenBtn.addEventListener('click', async () => {
+      haptic();
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        } else {
+          try {
+            await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+          } catch {
+            await document.documentElement.requestFullscreen();
+          }
+        }
+      } catch {
+        showToast('Полный экран заблокирован браузером');
+      }
+      syncFullscreenBtn();
+    });
+    document.addEventListener('fullscreenchange', syncFullscreenBtn);
+    syncFullscreenBtn();
+  }
+}
 
 statusBtn.addEventListener('click', () => {
   haptic();
