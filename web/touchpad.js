@@ -225,7 +225,7 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
 
   touchpad.addEventListener('pointermove', (e) => {
     if (!activePointers.has(e.pointerId)) return;
-    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, ts: now });
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, ts: performance.now() });
 
     const c = getCentroid();
     if (!prevCentroid) {
