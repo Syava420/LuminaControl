@@ -4,7 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#121214">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="LuminaControl">
   <title>LuminaControl — Пульт ПК</title>
+  <link id="manifestLink" rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -214,6 +221,13 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
+  <div class="toast-region" role="region" aria-label="Уведомления">
+    <div id="blockedToast" class="blocked-toast" popover="manual" role="status" aria-live="polite">
+      <span id="blockedToastText" class="blocked-toast-text">Окно защищено Windows (UAC или права администратора) — нажмите на обычное окно или запустите LuminaControl от админа</span>
+      <button id="blockedToastClose" type="button" class="blocked-toast-close" popovertarget="blockedToast" popovertargetaction="hide" aria-label="Закрыть предупреждение">✕</button>
+    </div>
+  </div>
+
   <nav class="bottom-nav" role="tablist" aria-label="Разделы пульта">
     <button id="tab-remote" type="button" class="nav-tab is-active" role="tab" aria-selected="true" aria-controls="panel-remote" data-tab="remote">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -299,6 +313,16 @@
             <input id="keepAwakeToggle" type="checkbox">
             <span class="switch-track" aria-hidden="true"></span>
           </label>
+        </div>
+
+        <div class="setting-block install-card">
+          <span class="setting-label">Приложение на телефон</span>
+          <button id="installAppBtn" type="button" class="btn btn-accent" hidden>Установить на главный экран</button>
+          <p id="installStatus" class="muted-note" role="status" hidden></p>
+          <p id="installManualHint" class="muted-note">
+            <strong>Android (Chrome):</strong> меню <strong>⋮</strong> → <strong>Добавить на гл. экран</strong><br>
+            <strong>iPhone (Safari):</strong> <strong>Поделиться</strong> → <strong>На экран «Домой»</strong>
+          </p>
         </div>
       </div>
       <button type="submit" value="close" class="btn btn-surface" autofocus>Закрыть</button>

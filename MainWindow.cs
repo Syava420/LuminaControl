@@ -30,11 +30,12 @@ public class MainWindow : Window
     
     private bool _isUpdatingLinked;
     private bool _isUpdatingFromRemote;
-    private readonly Action<bool> _onStartupChanged;
+    private bool _isUpdatingStartup;
+    private readonly Func<bool, (bool Ok, string? ErrorMessage)> _onStartupChanged;
 
     public bool AllowClose { get; set; }
 
-    public MainWindow(bool startWithWindows, Action<bool> onStartupChanged, RemoteManager? remoteManager = null)
+    public MainWindow(bool startWithWindows, Func<bool, (bool Ok, string? ErrorMessage)> onStartupChanged, RemoteManager? remoteManager = null)
     {
         _onStartupChanged = onStartupChanged;
         _remoteManager = remoteManager;
@@ -299,8 +300,8 @@ public class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
         Styles.StyleCheckBoxAsSwitch(_startupToggle);
-        _startupToggle.Checked += (s, e) => _onStartupChanged?.Invoke(true);
-        _startupToggle.Unchecked += (s, e) => _onStartupChanged?.Invoke(false);
+        _startupToggle.Checked += (s, e) => HandleStartupToggleChanged(true);
+        _startupToggle.Unchecked += (s, e) => HandleStartupToggleChanged(false);
 
         togglesStack.Children.Add(_linkToggle);
         togglesStack.Children.Add(_startupToggle);
@@ -478,6 +479,28 @@ public class MainWindow : Window
             bool shouldBroadcast = !_isUpdatingFromRemote || (_linkToggle.IsChecked == true && _controlGroups.Count > 1);
             PushMonitorSnapshot(broadcast: shouldBroadcast);
         };
+    }
+
+    private void HandleStartupToggleChanged(bool enable)
+    {
+        if (_isUpdatingStartup) return;
+
+        var (ok, errorMessage) = _onStartupChanged(enable);
+        if (!ok)
+        {
+            _isUpdatingStartup = true;
+            _startupToggle.IsChecked = !enable;
+            _isUpdatingStartup = false;
+            _statusText.Text = "Не удалось изменить автозапуск";
+            if (!string.IsNullOrWhiteSpace(errorMessage))
+            {
+                MessageBox.Show(this, errorMessage, "LuminaControl — Автозапуск", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        else
+        {
+            _statusText.Text = enable ? "Автозапуск включён (с правами)" : "Автозапуск отключён";
+        }
     }
 
     public void OpenQrWindow()

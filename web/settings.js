@@ -60,6 +60,82 @@ export function initSettings({ onSeekChange, syncSliderVisual, showToast, haptic
   const invertScrollToggle = document.getElementById('invertScrollToggle');
   const keepAwakeToggle = document.getElementById('keepAwakeToggle');
   const seekModeBtns = [...document.querySelectorAll('[data-seek-secs]')];
+  const installAppBtn = document.getElementById('installAppBtn');
+  const installStatus = document.getElementById('installStatus');
+  const installManualHint = document.getElementById('installManualHint');
+
+  const supportsWebInstall = typeof Navigator !== 'undefined' && typeof Navigator.prototype?.install === 'function';
+  let deferredInstallPrompt;
+
+  function isStandaloneMode() {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  }
+
+  function updateInstallUi() {
+    if (!installAppBtn || !installStatus || !installManualHint) return;
+    if (isStandaloneMode()) {
+      installAppBtn.hidden = true;
+      installManualHint.hidden = true;
+      installStatus.textContent = 'Открыто как установленное приложение ✓';
+      installStatus.hidden = false;
+      return;
+    }
+
+    const canNativeInstall = supportsWebInstall || Boolean(deferredInstallPrompt);
+    installAppBtn.hidden = !canNativeInstall;
+    installManualHint.hidden = canNativeInstall;
+  }
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    updateInstallUi();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = undefined;
+    installStatus.textContent = 'Приложение установлено на главный экран.';
+    installStatus.hidden = false;
+    updateInstallUi();
+  });
+
+  installAppBtn?.addEventListener('click', async () => {
+    if (installAppBtn.getAttribute('aria-disabled') === 'true') return;
+    haptic();
+    installAppBtn.setAttribute('aria-disabled', 'true');
+
+    try {
+      if (supportsWebInstall) {
+        await navigator.install();
+        installStatus.textContent = 'Приложение установлено или открыто.';
+        installStatus.hidden = false;
+        installAppBtn.hidden = true;
+      } else if (deferredInstallPrompt) {
+        const promptEvent = deferredInstallPrompt;
+        deferredInstallPrompt = undefined;
+        await promptEvent.prompt();
+        const { outcome } = await promptEvent.userChoice;
+        installStatus.textContent =
+          outcome === 'accepted'
+            ? 'Приложение добавлено на главный экран.'
+            : 'Установка отменена.';
+        installStatus.hidden = false;
+        if (!deferredInstallPrompt) {
+          installAppBtn.hidden = true;
+        }
+      }
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        installStatus.textContent = 'Установка отменена или недоступна.';
+      } else {
+        installStatus.textContent = 'Не удалось запустить установку автоматически — добавь через меню браузера.';
+      }
+      installStatus.hidden = false;
+    } finally {
+      installAppBtn.removeAttribute('aria-disabled');
+      updateInstallUi();
+    }
+  });
 
   async function applyWakeLock() {
     if (!prefs.keepAwake) {
@@ -149,6 +225,7 @@ export function initSettings({ onSeekChange, syncSliderVisual, showToast, haptic
   });
 
   renderSettingsUi();
+  updateInstallUi();
   onSeekChange(prefs.seekSeconds);
   if (prefs.keepAwake) applyWakeLock();
 

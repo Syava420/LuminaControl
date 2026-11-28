@@ -35,7 +35,10 @@ public sealed class RemoteServer : IDisposable
             ["/touchpad.js"] = ("web.touchpad.js", "application/javascript; charset=utf-8"),
             ["/keyboard.js"] = ("web.keyboard.js", "application/javascript; charset=utf-8"),
             ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
-            ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8")
+            ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8"),
+            ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
+            ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
+            ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png")
         };
 
     private readonly AudioController _audio;
@@ -50,6 +53,7 @@ public sealed class RemoteServer : IDisposable
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private string _token = string.Empty;
+    private long _lastBlockedNotifyTickMs;
     private bool _disposed;
 
     public bool IsRunning { get; private set; }
@@ -288,9 +292,20 @@ public sealed class RemoteServer : IDisposable
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
             (string.Equals(req.Path, "/", StringComparison.Ordinal) || string.Equals(req.Path, "/index.html", StringComparison.Ordinal)))
         {
-            byte[] html = HttpHelper.ReadEmbeddedResource("web.index.html");
+            string htmlText = Encoding.UTF8.GetString(HttpHelper.ReadEmbeddedResource("web.index.html"));
+            string tokenizedManifestHref = $"href=\"/manifest.webmanifest?token={Uri.EscapeDataString(_token)}\"";
+            htmlText = htmlText.Replace("href=\"/manifest.webmanifest\"", tokenizedManifestHref, StringComparison.Ordinal);
+            byte[] html = Encoding.UTF8.GetBytes(htmlText);
             string setCookie = $"lumina_token={_token}; Path=/; SameSite=Lax";
             await HttpHelper.WriteResponseAsync(stream, 200, "OK", "text/html; charset=utf-8", html, setCookie, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(req.Path, "/manifest.webmanifest", StringComparison.Ordinal))
+        {
+            byte[] manifestBytes = BuildManifestJson();
+            await HttpHelper.WriteResponseAsync(stream, 200, "OK", "application/manifest+json; charset=utf-8", manifestBytes, null, ct).ConfigureAwait(false);
             return;
         }
 
@@ -403,8 +418,11 @@ public sealed class RemoteServer : IDisposable
             }
             case "/api/input/key":
             {
-                bool ok = SystemInputController.SendKey(GetString(root, "key"));
-                await HttpHelper.WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
+                bool ok = SystemInputController.SendKey(GetString(root, "key"), out bool blocked);
+                if (blocked) NotifyInputBlocked();
+                int code = ok || blocked ? 200 : 400;
+                string reason = code == 200 ? "OK" : "Bad Request";
+                await HttpHelper.WriteJsonAsync(stream, code, reason, new { ok, blocked }, ct).ConfigureAwait(false);
                 return true;
             }
             case "/api/input/text":
@@ -412,8 +430,11 @@ public sealed class RemoteServer : IDisposable
                 string text = GetString(root, "text");
                 string mode = GetString(root, "mode", "type");
                 bool pressEnter = GetBool(root, "pressEnter");
-                bool ok = HandleTextCommand(text, mode, pressEnter);
-                await HttpHelper.WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
+                bool ok = HandleTextCommand(text, mode, pressEnter, out bool blocked);
+                if (blocked) NotifyInputBlocked();
+                int code = ok || blocked ? 200 : 400;
+                string reason = code == 200 ? "OK" : "Bad Request";
+                await HttpHelper.WriteJsonAsync(stream, code, reason, new { ok, blocked }, ct).ConfigureAwait(false);
                 return true;
             }
             case "/api/input/diff":
@@ -421,22 +442,28 @@ public sealed class RemoteServer : IDisposable
                 int erase = GetInt(root, "erase", 0);
                 string text = GetString(root, "text");
                 bool pressEnter = GetBool(root, "pressEnter");
-                SystemInputController.ApplyLiveDiff(erase, text, pressEnter);
-                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true }, ct).ConfigureAwait(false);
+                bool ok = SystemInputController.ApplyLiveDiff(erase, text, pressEnter);
+                bool blocked = !ok;
+                if (blocked) NotifyInputBlocked();
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok, blocked }, ct).ConfigureAwait(false);
                 return true;
             }
             case "/api/input/mouse":
             {
                 string kind = GetString(root, "kind");
                 string btn = GetString(root, "button", "left");
+                bool blocked = false;
                 bool ok = kind switch
                 {
-                    "click" => RunTrue(() => SystemInputController.ClickMouse(btn)),
-                    "down" => SystemInputController.MouseDown(btn),
-                    "up" => SystemInputController.MouseUp(btn),
+                    "click" => SystemInputController.ClickMouse(btn, out blocked),
+                    "down" => SystemInputController.MouseDown(btn, out blocked),
+                    "up" => SystemInputController.MouseUp(btn, out blocked),
                     _ => false
                 };
-                await HttpHelper.WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
+                if (blocked) NotifyInputBlocked();
+                int code = ok || blocked ? 200 : 400;
+                string reason = code == 200 ? "OK" : "Bad Request";
+                await HttpHelper.WriteJsonAsync(stream, code, reason, new { ok, blocked }, ct).ConfigureAwait(false);
                 return true;
             }
             case "/api/power":
@@ -557,33 +584,42 @@ public sealed class RemoteServer : IDisposable
                     break;
                 }
                 case "mouse_move":
-                    SystemInputController.MoveMouse(GetInt(root, "dx"), GetInt(root, "dy"));
+                    if (!SystemInputController.MoveMouse(GetInt(root, "dx"), GetInt(root, "dy")))
+                        NotifyInputBlocked();
                     break;
 
                 case "mouse_click":
-                    SystemInputController.ClickMouse(GetString(root, "button", "left"));
+                {
+                    SystemInputController.ClickMouse(GetString(root, "button", "left"), out bool blocked);
+                    if (blocked) NotifyInputBlocked();
                     break;
+                }
 
                 case "mouse_down":
                 {
                     string btn = GetString(root, "button", "left");
-                    if (SystemInputController.MouseDown(btn))
+                    if (SystemInputController.MouseDown(btn, out bool blocked))
                         sender.TrackButtonDown(btn);
+                    else if (blocked)
+                        NotifyInputBlocked();
                     break;
                 }
                 case "mouse_up":
                 {
                     string btn = GetString(root, "button", "left");
                     sender.TrackButtonUp(btn);
-                    SystemInputController.MouseUp(btn);
+                    SystemInputController.MouseUp(btn, out bool blocked);
+                    if (blocked) NotifyInputBlocked();
                     break;
                 }
                 case "mouse_scroll":
-                    SystemInputController.ScrollMouse(GetInt(root, "delta"));
+                    if (!SystemInputController.ScrollMouse(GetInt(root, "delta")))
+                        NotifyInputBlocked();
                     break;
 
                 case "mouse_zoom":
-                    SystemInputController.ZoomMouse(GetInt(root, "delta"));
+                    if (!SystemInputController.ZoomMouse(GetInt(root, "delta")))
+                        NotifyInputBlocked();
                     break;
 
                 case "brightness":
@@ -605,15 +641,22 @@ public sealed class RemoteServer : IDisposable
                     break;
                 }
                 case "key":
-                    SystemInputController.SendKey(GetString(root, "key"));
+                {
+                    SystemInputController.SendKey(GetString(root, "key"), out bool blocked);
+                    if (blocked) NotifyInputBlocked();
                     break;
+                }
 
                 case "text":
-                    HandleTextCommand(GetString(root, "text"), GetString(root, "mode", "type"), GetBool(root, "pressEnter"));
+                {
+                    HandleTextCommand(GetString(root, "text"), GetString(root, "mode", "type"), GetBool(root, "pressEnter"), out bool blocked);
+                    if (blocked) NotifyInputBlocked();
                     break;
+                }
 
                 case "diff":
-                    SystemInputController.ApplyLiveDiff(GetInt(root, "erase"), GetString(root, "text"), GetBool(root, "pressEnter"));
+                    if (!SystemInputController.ApplyLiveDiff(GetInt(root, "erase"), GetString(root, "text"), GetBool(root, "pressEnter")))
+                        NotifyInputBlocked();
                     break;
 
                 case "power":
@@ -634,15 +677,59 @@ public sealed class RemoteServer : IDisposable
         }
     }
 
-    private static bool HandleTextCommand(string text, string mode, bool pressEnter)
+    private static bool HandleTextCommand(string text, string mode, bool pressEnter, out bool blocked)
     {
-        return mode.ToLowerInvariant() switch
+        blocked = false;
+        switch (mode.ToLowerInvariant())
         {
-            "type" => RunTrue(() => SystemInputController.TypeText(text, pressEnter)),
-            "clipboard" => RunTrue(() => SystemInputController.SetClipboardText(text)),
-            "open_url" => SystemInputController.OpenUrl(text),
-            _ => false
+            case "type":
+                blocked = !SystemInputController.TypeText(text, pressEnter);
+                return !blocked;
+            case "clipboard":
+                SystemInputController.SetClipboardText(text);
+                return true;
+            case "open_url":
+                return SystemInputController.OpenUrl(text);
+            default:
+                return false;
+        }
+    }
+
+    private byte[] BuildManifestJson()
+    {
+        var manifest = new
+        {
+            id = "/",
+            name = "LuminaControl",
+            short_name = "LuminaControl",
+            description = "Пульт управления яркостью, звуком, тачпадом и ПК по Wi-Fi",
+            start_url = $"/?token={Uri.EscapeDataString(_token)}",
+            scope = "/",
+            display = "standalone",
+            orientation = "portrait",
+            background_color = "#121214",
+            theme_color = "#121214",
+            lang = "ru",
+            icons = new object[]
+            {
+                new { src = "/icon-192.png", sizes = "192x192", type = "image/png", purpose = "any" },
+                new { src = "/icon-512.png", sizes = "512x512", type = "image/png", purpose = "any maskable" }
+            }
         };
+        return JsonSerializer.SerializeToUtf8Bytes(manifest);
+    }
+
+    private void NotifyInputBlocked()
+    {
+        long now = Environment.TickCount64;
+        long prev = Interlocked.Read(ref _lastBlockedNotifyTickMs);
+        if (now - prev < 3500) return;
+        if (Interlocked.CompareExchange(ref _lastBlockedNotifyTickMs, now, prev) != prev) return;
+
+        BroadcastEvent("input_blocked", new
+        {
+            message = "Окно защищено Windows (UAC или права администратора) — нажмите на обычное окно или запустите LuminaControl от админа"
+        });
     }
 
     private static bool HandlePowerCommand(string action)
@@ -765,7 +852,7 @@ public sealed class RemoteServer : IDisposable
 
             foreach (string btn in toRelease)
             {
-                SystemInputController.MouseUp(btn);
+                SystemInputController.MouseUp(btn, out _);
             }
         }
 

@@ -54,30 +54,29 @@ public static class SystemInputController
         ["win_d"] = (0x5B, 0x44)      // VK_LWIN + D
     };
 
-    public static bool SendKey(string keyName)
+    public static bool SendKey(string keyName, out bool blocked)
     {
+        blocked = false;
         if (string.IsNullOrWhiteSpace(keyName)) return false;
         string key = keyName.Trim();
 
         if (ComboMap.TryGetValue(key, out var combo))
         {
-            SendCombo(combo.Mod, combo.Key);
-            return true;
+            blocked = !SendCombo(combo.Mod, combo.Key);
+            return !blocked;
         }
 
         if (!KeyMap.TryGetValue(key, out ushort vk))
             return false;
 
-        SendVirtualKey(vk);
-        return true;
+        blocked = !SendVirtualKey(vk);
+        return !blocked;
     }
 
-    public static void TypeText(string text, bool pressEnter = false)
-    {
+    public static bool TypeText(string text, bool pressEnter = false) =>
         ApplyLiveDiff(0, text, pressEnter);
-    }
 
-    public static void ApplyLiveDiff(int eraseCount, string text, bool pressEnter = false)
+    public static bool ApplyLiveDiff(int eraseCount, string text, bool pressEnter = false)
     {
         eraseCount = Math.Clamp(eraseCount, 0, 200);
         text ??= string.Empty;
@@ -110,16 +109,12 @@ public static class SystemInputController
             inputs.Add(CreateKeyInput(0x0D, 0, true));
         }
 
-        if (inputs.Count > 0)
-        {
-            var arr = inputs.ToArray();
-            SendInput((uint)arr.Length, arr, Marshal.SizeOf<INPUT>());
-        }
+        return inputs.Count == 0 || InjectInputs(inputs.ToArray());
     }
 
-    public static void MoveMouse(int dx, int dy)
+    public static bool MoveMouse(int dx, int dy)
     {
-        if (dx == 0 && dy == 0) return;
+        if (dx == 0 && dy == 0) return true;
         dx = Math.Clamp(dx, -600, 600);
         dy = Math.Clamp(dy, -600, 600);
 
@@ -137,28 +132,32 @@ public static class SystemInputController
             }
         };
 
-        SendInput(1, [input], Marshal.SizeOf<INPUT>());
+        return InjectInputs([input]);
     }
 
-    public static void ClickMouse(string button)
+    public static bool ClickMouse(string button, out bool blocked)
     {
+        blocked = false;
         switch (button.ToLowerInvariant())
         {
             case "left":
-                SendMouseFlags(MouseEventFLeftDown, MouseEventFLeftUp);
-                break;
+                blocked = !SendMouseFlags(MouseEventFLeftDown, MouseEventFLeftUp);
+                return !blocked;
             case "double":
-                SendMouseFlags(MouseEventFLeftDown, MouseEventFLeftUp);
-                SendMouseFlags(MouseEventFLeftDown, MouseEventFLeftUp);
-                break;
+                blocked = !(SendMouseFlags(MouseEventFLeftDown, MouseEventFLeftUp) &&
+                            SendMouseFlags(MouseEventFLeftDown, MouseEventFLeftUp));
+                return !blocked;
             case "right":
-                SendMouseFlags(MouseEventFRightDown, MouseEventFRightUp);
-                break;
+                blocked = !SendMouseFlags(MouseEventFRightDown, MouseEventFRightUp);
+                return !blocked;
+            default:
+                return false;
         }
     }
 
-    public static bool MouseDown(string button)
+    public static bool MouseDown(string button, out bool blocked)
     {
+        blocked = false;
         uint flag = button.ToLowerInvariant() switch
         {
             "left" => MouseEventFLeftDown,
@@ -167,12 +166,13 @@ public static class SystemInputController
         };
         if (flag == 0) return false;
 
-        SendSingleMouseFlag(flag);
-        return true;
+        blocked = !SendSingleMouseFlag(flag);
+        return !blocked;
     }
 
-    public static bool MouseUp(string button)
+    public static bool MouseUp(string button, out bool blocked)
     {
+        blocked = false;
         uint flag = button.ToLowerInvariant() switch
         {
             "left" => MouseEventFLeftUp,
@@ -181,13 +181,13 @@ public static class SystemInputController
         };
         if (flag == 0) return false;
 
-        SendSingleMouseFlag(flag);
-        return true;
+        blocked = !SendSingleMouseFlag(flag);
+        return !blocked;
     }
 
-    public static void ScrollMouse(int delta)
+    public static bool ScrollMouse(int delta)
     {
-        if (delta == 0) return;
+        if (delta == 0) return true;
         delta = Math.Clamp(delta, -1200, 1200);
 
         var input = new INPUT
@@ -203,12 +203,12 @@ public static class SystemInputController
             }
         };
 
-        SendInput(1, [input], Marshal.SizeOf<INPUT>());
+        return InjectInputs([input]);
     }
 
-    public static void ZoomMouse(int delta)
+    public static bool ZoomMouse(int delta)
     {
-        if (delta == 0) return;
+        if (delta == 0) return true;
         delta = Math.Clamp(delta, -600, 600);
 
         INPUT[] inputs =
@@ -229,7 +229,7 @@ public static class SystemInputController
             CreateKeyInput(0x11, 0, true)   // VK_CONTROL up
         ];
 
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        return InjectInputs(inputs);
     }
 
     public static void SetClipboardText(string text)
@@ -271,17 +271,17 @@ public static class SystemInputController
         }
     }
 
-    private static void SendVirtualKey(ushort vk)
+    private static bool SendVirtualKey(ushort vk)
     {
         INPUT[] inputs =
         [
             CreateKeyInput(vk, 0, false),
             CreateKeyInput(vk, 0, true)
         ];
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        return InjectInputs(inputs);
     }
 
-    private static void SendCombo(ushort modifierVk, ushort keyVk)
+    private static bool SendCombo(ushort modifierVk, ushort keyVk)
     {
         INPUT[] inputs =
         [
@@ -290,26 +290,39 @@ public static class SystemInputController
             CreateKeyInput(keyVk, 0, true),
             CreateKeyInput(modifierVk, 0, true)
         ];
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        return InjectInputs(inputs);
     }
 
-    private static void SendSingleMouseFlag(uint flag)
+    private static bool SendSingleMouseFlag(uint flag)
     {
         INPUT[] inputs =
         [
             new INPUT { Type = InputMouse, Data = new InputUnion { Mouse = new MOUSEINPUT { DwFlags = flag } } }
         ];
-        SendInput(1, inputs, Marshal.SizeOf<INPUT>());
+        return InjectInputs(inputs);
     }
 
-    private static void SendMouseFlags(uint downFlag, uint upFlag)
+    private static bool SendMouseFlags(uint downFlag, uint upFlag)
     {
         INPUT[] inputs =
         [
             new INPUT { Type = InputMouse, Data = new InputUnion { Mouse = new MOUSEINPUT { DwFlags = downFlag } } },
             new INPUT { Type = InputMouse, Data = new InputUnion { Mouse = new MOUSEINPUT { DwFlags = upFlag } } }
         ];
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        return InjectInputs(inputs);
+    }
+
+    private static bool InjectInputs(INPUT[] inputs)
+    {
+        if (inputs.Length == 0) return true;
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        if (sent == 0)
+        {
+            int err = Marshal.GetLastWin32Error();
+            Logger.Log($"SystemInputController: SendInput blocked or failed (err={err})");
+            return false;
+        }
+        return true;
     }
 
     private static INPUT CreateKeyInput(ushort vk, ushort scan, bool keyUp)

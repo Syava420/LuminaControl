@@ -9,6 +9,10 @@ if (urlToken) {
   localStorage.setItem('lumina_token', urlToken);
 }
 const token = urlToken || localStorage.getItem('lumina_token') || '';
+const manifestLink = document.getElementById('manifestLink');
+if (manifestLink && token && !manifestLink.getAttribute('href')?.includes('token=')) {
+  manifestLink.href = `/manifest.webmanifest?token=${encodeURIComponent(token)}`;
+}
 
 const pcNameEl = document.getElementById('pcName');
 const statusBtn = document.getElementById('statusBtn');
@@ -23,6 +27,9 @@ const muteIconOff = document.getElementById('muteIconOff');
 const seekBackLabel = document.getElementById('seekBackLabel');
 const seekFwdLabel = document.getElementById('seekFwdLabel');
 const toastEl = document.getElementById('toast');
+const blockedToast = document.getElementById('blockedToast');
+const blockedToastText = document.getElementById('blockedToastText');
+const blockedToastClose = document.getElementById('blockedToastClose');
 const confirmDialog = document.getElementById('confirmDialog');
 const confirmTitle = document.getElementById('confirmTitle');
 const confirmDesc = document.getElementById('confirmDesc');
@@ -38,6 +45,8 @@ let heartbeatTimer = null;
 let pongTimeout = null;
 let lastInboundAt = 0;
 let toastTimer = null;
+let blockedTimer = null;
+let blockedPriorFocus = null;
 let pendingPowerAction = null;
 let selectedTimerMode = 'sleep';
 let currentMuted = false;
@@ -63,6 +72,58 @@ function showToast(msg) {
     toastEl.hidden = true;
   }, 2000);
 }
+
+const supportsPopover = Object.hasOwn(HTMLElement.prototype, 'popover');
+
+function hideBlockedNotice(restoreFocus = false) {
+  if (!blockedToast) return;
+  clearTimeout(blockedTimer);
+  blockedTimer = null;
+  const focusInside = blockedToast.contains(document.activeElement);
+  if (supportsPopover && typeof blockedToast.hidePopover === 'function') {
+    try { blockedToast.hidePopover(); } catch {}
+  } else {
+    blockedToast.classList.remove('is-open');
+  }
+  if (restoreFocus && focusInside && blockedPriorFocus && document.contains(blockedPriorFocus)) {
+    try { blockedPriorFocus.focus(); } catch {}
+  }
+  blockedPriorFocus = null;
+}
+
+function scheduleBlockedAutoHide() {
+  clearTimeout(blockedTimer);
+  blockedTimer = setTimeout(() => {
+    if (blockedToast && !blockedToast.contains(document.activeElement)) {
+      hideBlockedNotice(false);
+    }
+  }, 6500);
+}
+
+function showBlockedNotice(msg) {
+  if (!blockedToast || document.querySelector('dialog[open]')) return;
+  blockedToastText.textContent =
+    msg || 'Окно защищено Windows (UAC или права администратора) — нажмите на обычное окно или запустите LuminaControl от админа';
+  if (!blockedToast.matches(':popover-open') && !blockedToast.classList.contains('is-open')) {
+    blockedPriorFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  if (supportsPopover && typeof blockedToast.showPopover === 'function') {
+    try { blockedToast.showPopover(); } catch {}
+  } else {
+    blockedToast.classList.add('is-open');
+  }
+  scheduleBlockedAutoHide();
+}
+
+blockedToast?.addEventListener('focusin', () => clearTimeout(blockedTimer));
+blockedToast?.addEventListener('focusout', () => {
+  queueMicrotask(() => {
+    if (blockedToast && !blockedToast.contains(document.activeElement)) {
+      scheduleBlockedAutoHide();
+    }
+  });
+});
+blockedToastClose?.addEventListener('click', () => hideBlockedNotice(true));
 
 function haptic() {
   if (navigator.vibrate) {
@@ -112,7 +173,11 @@ async function sendReliable(wsPayload, httpPath, httpPayload) {
     return;
   }
   ensureAlive();
-  await apiPost(httpPath, httpPayload);
+  const res = await apiPost(httpPath, httpPayload);
+  if (res?.blocked) {
+    showBlockedNotice();
+  }
+  return res;
 }
 
 function forceReconnect() {
@@ -215,6 +280,7 @@ function connectWebSocket() {
       if (msg.type === 'state') applyFullState(msg.data);
       else if (msg.type === 'audio') renderAudio(msg.data);
       else if (msg.type === 'timer') renderTimer(msg.data);
+      else if (msg.type === 'input_blocked') showBlockedNotice(msg.data?.message);
     } catch {}
   });
 

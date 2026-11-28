@@ -1120,6 +1120,90 @@
     opacity: 0.45;
     cursor: not-allowed;
   }
+
+  /* Install Card in Settings */
+  .install-card {
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+
+  .install-card .muted-note {
+    line-height: 1.5;
+  }
+
+  /* Persistent Input Blocked Toast (Top Layer popover) */
+  .toast-region {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 45;
+  }
+
+  .blocked-toast {
+    position: fixed;
+    inset: auto 12px calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 12px) 12px;
+    inline-size: auto;
+    block-size: fit-content;
+    max-inline-size: 520px;
+    margin-block: 0;
+    margin-inline: auto;
+    padding: 10px 12px;
+    border-radius: 14px;
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    background: #271f15;
+    color: #fef3c7;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+    pointer-events: auto;
+    display: none;
+    align-items: center;
+    gap: 10px;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity 0.18s ease, transform 0.18s ease, display 0.18s ease, overlay 0.18s ease;
+    transition-behavior: allow-discrete;
+  }
+
+  .blocked-toast:is(:popover-open, .is-open) {
+    display: flex;
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @supports not selector(:popover-open) {
+    [popover].blocked-toast:not(.is-open) {
+      display: none;
+    }
+  }
+
+  .blocked-toast-text {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .blocked-toast-close {
+    flex-shrink: 0;
+    min-inline-size: var(--target-size);
+    min-block-size: var(--target-size);
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    background: rgba(245, 158, 11, 0.12);
+    color: #fde68a;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .blocked-toast {
+      transition: none;
+    }
+  }
 }
 
 @media (max-width: 360px) {

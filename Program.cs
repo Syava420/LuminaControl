@@ -3,7 +3,6 @@ using System.Drawing;
 using System.Threading;
 using System.Windows;
 using LuminaControl.Remote;
-using Microsoft.Win32;
 
 namespace LuminaControl;
 
@@ -71,7 +70,7 @@ public static class Program
             };
 
             // 3. Get Current Startup Settings and Check if Minimized
-            bool startWithWindows = GetStartupSetting();
+            bool startWithWindows = StartupManager.IsStartupEnabled();
             bool startMinimized = false;
             string[] args = Environment.GetCommandLineArgs();
             foreach (var arg in args)
@@ -85,7 +84,7 @@ public static class Program
 
             // 4. Start Remote Manager & Create Main Window
             _remoteManager = new RemoteManager();
-            _mainWindow = new MainWindow(startWithWindows, SetStartupSetting, _remoteManager);
+            _mainWindow = new MainWindow(startWithWindows, StartupManager.SetStartupEnabled, _remoteManager);
             if (!startMinimized)
             {
                 _mainWindow.Show();
@@ -268,51 +267,6 @@ public static class Program
         _mainWindow.Topmost = true;
         _mainWindow.Topmost = false;
         _mainWindow.Focus();
-    }
-
-    // Startup Registry Helpers
-    private static bool GetStartupSetting()
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false);
-            if (key != null)
-            {
-                return key.GetValue("LuminaControl") != null;
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.Log($"Error reading startup registry key: {ex.Message}");
-        }
-        return false;
-    }
-
-    private static void SetStartupSetting(bool enable)
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
-            if (key != null)
-            {
-                if (enable)
-                {
-                    // AppContext.BaseDirectory / ProcessPath avoids IL3000 empty string in single-file apps
-                    string exePath = Environment.ProcessPath ?? AppDomain.CurrentDomain.BaseDirectory + "LuminaControl.exe";
-                    key.SetValue("LuminaControl", $"\"{exePath}\" --minimized");
-                    Logger.Log($"Auto-startup enabled for path: {exePath} --minimized");
-                }
-                else
-                {
-                    key.DeleteValue("LuminaControl", false);
-                    Logger.Log("Auto-startup disabled");
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.Log($"Error setting startup registry key: {ex.Message}");
-        }
     }
 }
 
