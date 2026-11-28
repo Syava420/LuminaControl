@@ -20,7 +20,10 @@ public sealed record RemoteStateDto(
     bool Linked,
     IReadOnlyList<MonitorStateDto> Monitors,
     AudioState Audio,
-    SleepTimerState Timer
+    SleepTimerState Timer,
+    NightModeState Night,
+    DisplayModeState Display,
+    string PowerProfile
 );
 
 public sealed class RemoteServer : IDisposable
@@ -36,6 +39,7 @@ public sealed class RemoteServer : IDisposable
             ["/keyboard.js"] = ("web.keyboard.js", "application/javascript; charset=utf-8"),
             ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
             ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8"),
+            ["/display.js"] = ("web.display.js", "application/javascript; charset=utf-8"),
             ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
             ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
             ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png")
@@ -43,15 +47,18 @@ public sealed class RemoteServer : IDisposable
 
     private readonly AudioController _audio;
     private readonly PowerController _power;
+    private readonly DisplayGammaController _gamma;
     private readonly Func<IReadOnlyList<MonitorStateDto>> _getMonitors;
     private readonly Func<bool> _getLinked;
     private readonly Action<string, int> _setBrightness;
+    private readonly Action _onRefreshMonitors;
 
     private readonly ConcurrentDictionary<Guid, WsClient> _clients = new();
     private readonly object _lifecycleSync = new();
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
+    private CancellationTokenSource? _skipIntroCts;
     private string _token = string.Empty;
     private long _lastBlockedNotifyTickMs;
     private bool _disposed;
@@ -66,15 +73,19 @@ public sealed class RemoteServer : IDisposable
     public RemoteServer(
         AudioController audio,
         PowerController power,
+        DisplayGammaController gamma,
         Func<IReadOnlyList<MonitorStateDto>> getMonitors,
         Func<bool> getLinked,
-        Action<string, int> setBrightness)
+        Action<string, int> setBrightness,
+        Action onRefreshMonitors)
     {
         _audio = audio;
         _power = power;
+        _gamma = gamma;
         _getMonitors = getMonitors;
         _getLinked = getLinked;
         _setBrightness = setBrightness;
+        _onRefreshMonitors = onRefreshMonitors;
 
         _audio.AudioChanged += state => BroadcastEvent("audio", state);
         _power.TimerChanged += state => BroadcastEvent("timer", state);
@@ -159,6 +170,7 @@ public sealed class RemoteServer : IDisposable
         ActualPort = 0;
 
         try { _cts?.Cancel(); } catch { }
+        try { Interlocked.Exchange(ref _skipIntroCts, null)?.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
 
         foreach (var kv in _clients)
@@ -348,8 +360,46 @@ public sealed class RemoteServer : IDisposable
             {
                 string id = GetString(root, "id");
                 int val = GetInt(root, "value", 50);
-                _setBrightness(id, Math.Clamp(val, 0, 100));
+                _setBrightness(id, Math.Clamp(val, -60, 100));
                 await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/display/night":
+            {
+                NightModeState current = _gamma.GetNightModeState();
+                bool enabled = TryGetBool(root, "enabled", out bool en) ? en : !current.Enabled;
+                int warmth = root.TryGetProperty("warmth", out _) ? GetInt(root, "warmth", current.Warmth) : current.Warmth;
+                var night = _gamma.SetNightMode(enabled, warmth);
+                BroadcastEvent("night", night);
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true, night }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/display/mode":
+            {
+                string mode = GetString(root, "mode");
+                bool ok = DisplayTopologyController.SwitchMode(mode, () =>
+                {
+                    _gamma.ReapplyAll();
+                    _onRefreshMonitors();
+                });
+                int code = ok ? 200 : 400;
+                await HttpHelper.WriteJsonAsync(stream, code, ok ? "OK" : "Bad Request", new { ok, mode }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/power/profile":
+            {
+                string requested = GetString(root, "profile");
+                var (ok, actual) = PowerPlanController.SetProfile(requested);
+                BroadcastEvent("power_profile", new { profile = actual });
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok, profile = actual }, ct).ConfigureAwait(false);
+                return true;
+            }
+            case "/api/media/skip-intro":
+            {
+                int seconds = GetInt(root, "seconds", 85);
+                int stepSeconds = GetInt(root, "stepSeconds", 5);
+                int presses = StartSkipIntro(seconds, stepSeconds);
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true, presses }, ct).ConfigureAwait(false);
                 return true;
             }
             case "/api/audio/volume":
@@ -623,7 +673,36 @@ public sealed class RemoteServer : IDisposable
                     break;
 
                 case "brightness":
-                    _setBrightness(GetString(root, "id"), Math.Clamp(GetInt(root, "value", 50), 0, 100));
+                    _setBrightness(GetString(root, "id"), Math.Clamp(GetInt(root, "value", 50), -60, 100));
+                    break;
+
+                case "night_mode":
+                {
+                    NightModeState current = _gamma.GetNightModeState();
+                    bool enabled = TryGetBool(root, "enabled", out bool en) ? en : !current.Enabled;
+                    int warmth = root.TryGetProperty("warmth", out _) ? GetInt(root, "warmth", current.Warmth) : current.Warmth;
+                    var night = _gamma.SetNightMode(enabled, warmth);
+                    BroadcastEvent("night", night);
+                    break;
+                }
+
+                case "display_mode":
+                    DisplayTopologyController.SwitchMode(GetString(root, "mode"), () =>
+                    {
+                        _gamma.ReapplyAll();
+                        _onRefreshMonitors();
+                    });
+                    break;
+
+                case "power_profile":
+                {
+                    var (_, actual) = PowerPlanController.SetProfile(GetString(root, "profile"));
+                    BroadcastEvent("power_profile", new { profile = actual });
+                    break;
+                }
+
+                case "skip_intro":
+                    StartSkipIntro(GetInt(root, "seconds", 85), GetInt(root, "stepSeconds", 5));
                     break;
 
                 case "volume":
@@ -760,8 +839,50 @@ public sealed class RemoteServer : IDisposable
             _getLinked(),
             _getMonitors(),
             _audio.GetState(),
-            _power.GetTimerState()
+            _power.GetTimerState(),
+            _gamma.GetNightModeState(),
+            DisplayTopologyController.GetDisplayModeState(),
+            PowerPlanController.GetProfile()
         );
+    }
+
+    private int StartSkipIntro(int seconds, int stepSeconds)
+    {
+        int safeSeconds = Math.Clamp(seconds, 10, 300);
+        int safeStep = Math.Clamp(stepSeconds, 5, 15);
+        int presses = Math.Clamp((int)Math.Round(safeSeconds / (double)safeStep), 1, 60);
+
+        var nextCts = CancellationTokenSource.CreateLinkedTokenSource(_cts?.Token ?? CancellationToken.None);
+        var prevCts = Interlocked.Exchange(ref _skipIntroCts, nextCts);
+        try { prevCts?.Cancel(); } catch { }
+        try { prevCts?.Dispose(); } catch { }
+
+        CancellationToken ct = nextCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (int i = 0; i < presses; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    SystemInputController.SendKey("right", out bool blocked);
+                    if (blocked)
+                    {
+                        NotifyInputBlocked();
+                        break;
+                    }
+                    if (i + 1 < presses)
+                        await Task.Delay(30, ct).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Logger.Log($"RemoteServer: StartSkipIntro error: {ex.Message}");
+            }
+        }, ct);
+
+        return presses;
     }
 
     private async Task<object> BuildDevicesSnapshotAsync(BluetoothStateDto? knownBluetooth = null)

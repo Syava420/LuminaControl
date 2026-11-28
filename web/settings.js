@@ -4,6 +4,9 @@ const DEFAULT_PREFS = {
   sensitivity: 1.4,
   invertScroll: false,
   seekSeconds: 5,
+  introSeconds: 85,
+  introStepSeconds: 5,
+  nightWarmth: 55,
   keepAwake: false
 };
 
@@ -16,6 +19,9 @@ export function loadPrefs() {
       sensitivity: clampNum(parsed.sensitivity, 0.5, 3.0, DEFAULT_PREFS.sensitivity),
       invertScroll: Boolean(parsed.invertScroll),
       seekSeconds: [5, 10, 15].includes(Number(parsed.seekSeconds)) ? Number(parsed.seekSeconds) : 5,
+      introSeconds: [60, 85, 90, 120].includes(Number(parsed.introSeconds)) ? Number(parsed.introSeconds) : 85,
+      introStepSeconds: [5, 10].includes(Number(parsed.introStepSeconds)) ? Number(parsed.introStepSeconds) : 5,
+      nightWarmth: clampNum(parsed.nightWarmth, 15, 100, DEFAULT_PREFS.nightWarmth),
       keepAwake: Boolean(parsed.keepAwake)
     };
   } catch {
@@ -49,7 +55,7 @@ export function attachDialogLightDismissFallback(dialog) {
   });
 }
 
-export function initSettings({ onSeekChange, syncSliderVisual, showToast, haptic }) {
+export function initSettings({ onSeekChange, onIntroConfigChange, onWarmthChange, syncSliderVisual, showToast, haptic }) {
   const prefs = loadPrefs();
   let wakeLockSentinel = null;
 
@@ -57,9 +63,13 @@ export function initSettings({ onSeekChange, syncSliderVisual, showToast, haptic
   const settingsDialog = document.getElementById('settingsDialog');
   const sensitivityRange = document.getElementById('sensitivityRange');
   const sensitivityValue = document.getElementById('sensitivityValue');
+  const warmthRange = document.getElementById('warmthRange');
+  const warmthValue = document.getElementById('warmthValue');
   const invertScrollToggle = document.getElementById('invertScrollToggle');
   const keepAwakeToggle = document.getElementById('keepAwakeToggle');
   const seekModeBtns = [...document.querySelectorAll('[data-seek-secs]')];
+  const introSecsBtns = [...document.querySelectorAll('[data-intro-secs]')];
+  const introStepBtns = [...document.querySelectorAll('[data-intro-step]')];
   const installAppBtn = document.getElementById('installAppBtn');
   const installStatus = document.getElementById('installStatus');
   const installManualHint = document.getElementById('installManualHint');
@@ -167,11 +177,29 @@ export function initSettings({ onSeekChange, syncSliderVisual, showToast, haptic
     sensitivityValue.textContent = `${prefs.sensitivity.toFixed(1)}×`;
     syncSliderVisual(sensitivityRange, `${prefs.sensitivity.toFixed(1)}×`);
 
+    if (warmthRange && warmthValue) {
+      warmthRange.value = String(prefs.nightWarmth);
+      warmthValue.textContent = `${prefs.nightWarmth}%`;
+      syncSliderVisual(warmthRange, `${prefs.nightWarmth}%`);
+    }
+
     invertScrollToggle.checked = prefs.invertScroll;
     keepAwakeToggle.checked = prefs.keepAwake;
 
     for (const btn of seekModeBtns) {
       const active = Number(btn.dataset.seekSecs) === prefs.seekSeconds;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+
+    for (const btn of introSecsBtns) {
+      const active = Number(btn.dataset.introSecs) === prefs.introSeconds;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+
+    for (const btn of introStepBtns) {
+      const active = Number(btn.dataset.introStep) === prefs.introStepSeconds;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     }
@@ -218,6 +246,41 @@ export function initSettings({ onSeekChange, syncSliderVisual, showToast, haptic
     });
   }
 
+  for (const btn of introSecsBtns) {
+    btn.addEventListener('click', () => {
+      haptic();
+      prefs.introSeconds = Number(btn.dataset.introSecs) || 85;
+      savePrefs(prefs);
+      renderSettingsUi();
+      onIntroConfigChange?.(prefs.introSeconds, prefs.introStepSeconds);
+    });
+  }
+
+  for (const btn of introStepBtns) {
+    btn.addEventListener('click', () => {
+      haptic();
+      prefs.introStepSeconds = Number(btn.dataset.introStep) || 5;
+      savePrefs(prefs);
+      renderSettingsUi();
+      onIntroConfigChange?.(prefs.introSeconds, prefs.introStepSeconds);
+    });
+  }
+
+  let warmthSendTimer = null;
+  warmthRange?.addEventListener('input', () => {
+    prefs.nightWarmth = clampNum(warmthRange.value, 15, 100, 55);
+    warmthValue.textContent = `${prefs.nightWarmth}%`;
+    syncSliderVisual(warmthRange, `${prefs.nightWarmth}%`);
+    savePrefs(prefs);
+    clearTimeout(warmthSendTimer);
+    warmthSendTimer = setTimeout(() => onWarmthChange?.(prefs.nightWarmth), 60);
+  });
+
+  warmthRange?.addEventListener('change', () => {
+    clearTimeout(warmthSendTimer);
+    onWarmthChange?.(prefs.nightWarmth);
+  });
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && prefs.keepAwake) {
       applyWakeLock();
@@ -227,6 +290,7 @@ export function initSettings({ onSeekChange, syncSliderVisual, showToast, haptic
   renderSettingsUi();
   updateInstallUi();
   onSeekChange(prefs.seekSeconds);
+  onIntroConfigChange?.(prefs.introSeconds, prefs.introStepSeconds);
   if (prefs.keepAwake) applyWakeLock();
 
   return { prefs };

@@ -17,9 +17,11 @@ public sealed class RemoteManager : IDisposable
     public RemoteConfig Config { get; }
     public AudioController Audio { get; }
     public PowerController Power { get; }
+    public DisplayGammaController DisplayGamma { get; }
     public RemoteServer Server { get; }
 
     public Action<string, int>? OnRemoteBrightnessRequested { get; set; }
+    public Action? OnRefreshMonitorsRequested { get; set; }
 
     public event Action? StateUpdated;
 
@@ -28,12 +30,15 @@ public sealed class RemoteManager : IDisposable
         Config = RemoteSettings.Load();
         Audio = new AudioController();
         Power = new PowerController();
+        DisplayGamma = new DisplayGammaController();
         Server = new RemoteServer(
             Audio,
             Power,
+            DisplayGamma,
             GetMonitorSnapshots,
             GetLinkedSnapshot,
-            HandleRemoteBrightness
+            HandleRemoteBrightness,
+            () => OnRefreshMonitorsRequested?.Invoke()
         );
 
         Server.StatusChanged += () => StateUpdated?.Invoke();
@@ -106,6 +111,7 @@ public sealed class RemoteManager : IDisposable
         if (e.Mode == PowerModes.Resume)
         {
             Logger.Log("RemoteManager: system resumed from sleep, verifying server...");
+            DisplayGamma.ReapplyAll();
             ScheduleRecoveryRefresh(1200);
         }
     }
@@ -156,5 +162,6 @@ public sealed class RemoteManager : IDisposable
         Server.Dispose();
         Power.Dispose();
         Audio.Dispose();
+        DisplayGamma.Dispose();
     }
 }

@@ -64,6 +64,7 @@ public class MainWindow : Window
         if (_remoteManager != null)
         {
             _remoteManager.OnRemoteBrightnessRequested = HandleRemoteBrightness;
+            _remoteManager.OnRefreshMonitorsRequested = () => Dispatcher.InvokeAsync(RefreshMonitors);
             _remoteManager.StateUpdated += () => Dispatcher.InvokeAsync(UpdateRemoteButtonIndicator);
             UpdateRemoteButtonIndicator();
         }
@@ -365,6 +366,7 @@ public class MainWindow : Window
             }
 
             PushMonitorSnapshot(broadcast: true);
+            _remoteManager?.DisplayGamma.ReapplyAll();
             _refreshBtn.IsEnabled = true;
         });
     }
@@ -413,8 +415,8 @@ public class MainWindow : Window
 
         grid.Children.Add(headerGrid);
 
-        // Slider
-        var slider = new ModernSlider { Margin = new Thickness(0, 4, 0, 0) };
+        // Slider (-60..100: below 0 dims smoothly via GPU gamma while keeping hardware at 0)
+        var slider = new ModernSlider { Minimum = -60, Maximum = 100, Margin = new Thickness(0, 4, 0, 0) };
         Grid.SetRow(slider, 1);
         grid.Children.Add(slider);
 
@@ -422,27 +424,31 @@ public class MainWindow : Window
         _monitorContainer.Children.Add(card);
 
         // Initialize control group logic
-        var controlGroup = new MonitorControlGroup(monitor, slider, valueText);
+        var controlGroup = new MonitorControlGroup(monitor, slider, valueText, _remoteManager?.DisplayGamma);
         _controlGroups.Add(controlGroup);
 
         // Set current value
         if (monitor.IsInternal)
         {
-            int currentBrightness = monitor.GetBrightness();
-            slider.Value = currentBrightness;
-            valueText.Text = $"{currentBrightness}%";
+            int hwBrightness = monitor.GetBrightness();
+            int swDim = hwBrightness <= 0 ? (_remoteManager?.DisplayGamma.GetMonitorSoftwareDim(monitor.DeviceName) ?? 0) : 0;
+            int effective = swDim > 0 ? -swDim : hwBrightness;
+            slider.Value = effective;
+            valueText.Text = FormatBrightnessLabel(effective);
         }
         else
         {
             Task.Run(() =>
             {
-                int currentBrightness = monitor.GetBrightness();
+                int hwBrightness = monitor.GetBrightness();
+                int swDim = hwBrightness <= 0 ? (_remoteManager?.DisplayGamma.GetMonitorSoftwareDim(monitor.DeviceName) ?? 0) : 0;
+                int effective = swDim > 0 ? -swDim : hwBrightness;
                 Dispatcher.Invoke(() =>
                 {
                     _isUpdatingLinked = true;
                     _isUpdatingFromRemote = true;
-                    slider.Value = currentBrightness;
-                    valueText.Text = $"{currentBrightness}%";
+                    slider.Value = effective;
+                    valueText.Text = FormatBrightnessLabel(effective);
                     _isUpdatingFromRemote = false;
                     _isUpdatingLinked = false;
                     PushMonitorSnapshot(broadcast: true);
@@ -453,21 +459,21 @@ public class MainWindow : Window
         // Handle slider updates & linked mode
         slider.ValueChanged += (s, e) =>
         {
-            int newValue = (int)slider.Value;
-            valueText.Text = $"{newValue}%";
+            int newValue = (int)Math.Round(slider.Value);
+            valueText.Text = FormatBrightnessLabel(newValue);
 
             if (_isUpdatingLinked) return;
 
             if (_linkToggle.IsChecked == true)
             {
                 _isUpdatingLinked = true;
-                int delta = newValue - (int)e.OldValue;
+                int delta = newValue - (int)Math.Round(e.OldValue);
                 
                 foreach (var group in _controlGroups)
                 {
                     if (group != controlGroup)
                     {
-                        int targetVal = Math.Clamp((int)group.Slider.Value + delta, 0, 100);
+                        int targetVal = Math.Clamp((int)Math.Round(group.Slider.Value) + delta, -60, 100);
                         group.Slider.Value = targetVal;
                         group.UpdateBrightness(targetVal);
                     }
@@ -480,6 +486,8 @@ public class MainWindow : Window
             PushMonitorSnapshot(broadcast: shouldBroadcast);
         };
     }
+
+    private static string FormatBrightnessLabel(int val) => val < 0 ? $"🌙 {val}%" : $"{val}%";
 
     private void HandleStartupToggleChanged(bool enable)
     {
@@ -560,6 +568,7 @@ public class MainWindow : Window
 
     private void HandleRemoteBrightness(string id, int value)
     {
+        int clamped = Math.Clamp(value, -60, 100);
         Dispatcher.InvokeAsync(() =>
         {
             if (_controlGroups.Count == 0) return;
@@ -578,13 +587,13 @@ public class MainWindow : Window
             {
                 foreach (var group in targets)
                 {
-                    if ((int)Math.Round(group.Slider.Value) != value)
+                    if ((int)Math.Round(group.Slider.Value) != clamped)
                     {
-                        group.Slider.Value = value;
+                        group.Slider.Value = clamped;
                     }
                     else
                     {
-                        group.UpdateBrightness(value);
+                        group.UpdateBrightness(clamped);
                     }
                 }
             }
@@ -616,30 +625,41 @@ internal class MonitorControlGroup
     public ModernSlider Slider { get; }
     public TextBlock ValueText { get; }
 
+    private readonly DisplayGammaController? _gamma;
     private readonly DispatcherTimer _debounceTimer;
     private int _targetBrightness;
+    private int _lastHardwareWrite = -1;
     
     private readonly object _lockObj = new();
     private bool _isWriting;
-    private int _pendingBrightness = -1;
+    private int _pendingBrightness = int.MinValue;
 
-    public MonitorControlGroup(IMonitor monitor, ModernSlider slider, TextBlock valueText)
+    public MonitorControlGroup(IMonitor monitor, ModernSlider slider, TextBlock valueText, DisplayGammaController? gamma = null)
     {
         Monitor = monitor;
         Slider = slider;
         ValueText = valueText;
+        _gamma = gamma;
 
         _debounceTimer = new DispatcherTimer
         {
-            Interval = TimeSpan.FromMilliseconds(50)
+            Interval = TimeSpan.FromMilliseconds(45)
         };
         _debounceTimer.Tick += DebounceTimer_Tick;
     }
 
     public void UpdateBrightness(int value)
     {
-        Logger.Log($"MonitorControlGroup({Monitor.Name}): UpdateBrightness called, value = {value}");
-        _targetBrightness = value;
+        _targetBrightness = Math.Clamp(value, -60, 100);
+        if (_targetBrightness < 0)
+        {
+            _gamma?.SetMonitorSoftwareDim(Monitor.DeviceName, -_targetBrightness);
+        }
+        else
+        {
+            _gamma?.SetMonitorSoftwareDim(Monitor.DeviceName, 0);
+        }
+
         _debounceTimer.Stop();
         _debounceTimer.Start();
     }
@@ -647,31 +667,33 @@ internal class MonitorControlGroup
     private void DebounceTimer_Tick(object? sender, EventArgs e)
     {
         _debounceTimer.Stop();
-        Logger.Log($"MonitorControlGroup({Monitor.Name}): Debounce timer ticked, target = {_targetBrightness}");
-        
+        int hwTarget = Math.Max(0, _targetBrightness);
+        if (hwTarget == 0 && _lastHardwareWrite == 0)
+        {
+            return;
+        }
+
         lock (_lockObj)
         {
             if (_isWriting)
             {
-                Logger.Log($"MonitorControlGroup({Monitor.Name}): Hardware is busy. Saving {_targetBrightness} as pending.");
-                _pendingBrightness = _targetBrightness;
+                _pendingBrightness = hwTarget;
                 return;
             }
             _isWriting = true;
         }
 
-        StartWriteTask(_targetBrightness);
+        StartWriteTask(hwTarget);
     }
 
-    private void StartWriteTask(int val)
+    private void StartWriteTask(int hwVal)
     {
         if (Monitor.IsInternal)
         {
-            Logger.Log($"MonitorControlGroup({Monitor.Name}): Writing internal brightness synchronously to {val}...");
             try
             {
-                Monitor.SetBrightness(val);
-                Logger.Log($"MonitorControlGroup({Monitor.Name}): Synchronous internal write success, val = {val}");
+                Monitor.SetBrightness(hwVal);
+                _lastHardwareWrite = hwVal;
             }
             catch (Exception ex)
             {
@@ -679,35 +701,17 @@ internal class MonitorControlGroup
             }
             finally
             {
-                int nextVal = -1;
-                lock (_lockObj)
-                {
-                    if (_pendingBrightness != -1)
-                    {
-                        nextVal = _pendingBrightness;
-                        _pendingBrightness = -1;
-                    }
-                    else
-                    {
-                        _isWriting = false;
-                    }
-                }
-
-                if (nextVal != -1)
-                {
-                    StartWriteTask(nextVal);
-                }
+                FinishWriteStep(dispatchOnUi: false);
             }
         }
         else
         {
-            Logger.Log($"MonitorControlGroup({Monitor.Name}): Enqueuing background task to write external brightness to {val}...");
             Task.Run(() =>
             {
                 try
                 {
-                    Monitor.SetBrightness(val);
-                    Logger.Log($"MonitorControlGroup({Monitor.Name}): Background write success, val = {val}");
+                    Monitor.SetBrightness(hwVal);
+                    _lastHardwareWrite = hwVal;
                 }
                 catch (Exception ex)
                 {
@@ -715,26 +719,34 @@ internal class MonitorControlGroup
                 }
                 finally
                 {
-                    int nextVal = -1;
-                    lock (_lockObj)
-                    {
-                        if (_pendingBrightness != -1)
-                        {
-                            nextVal = _pendingBrightness;
-                            _pendingBrightness = -1;
-                        }
-                        else
-                        {
-                            _isWriting = false;
-                        }
-                    }
-
-                    if (nextVal != -1)
-                    {
-                        Application.Current.Dispatcher.Invoke(() => StartWriteTask(nextVal));
-                    }
+                    FinishWriteStep(dispatchOnUi: true);
                 }
             });
+        }
+    }
+
+    private void FinishWriteStep(bool dispatchOnUi)
+    {
+        int nextVal = int.MinValue;
+        lock (_lockObj)
+        {
+            if (_pendingBrightness != int.MinValue)
+            {
+                nextVal = _pendingBrightness;
+                _pendingBrightness = int.MinValue;
+            }
+            else
+            {
+                _isWriting = false;
+            }
+        }
+
+        if (nextVal != int.MinValue)
+        {
+            if (dispatchOnUi)
+                Application.Current.Dispatcher.Invoke(() => StartWriteTask(nextVal));
+            else
+                StartWriteTask(nextVal);
         }
     }
 }

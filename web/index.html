@@ -39,11 +39,25 @@
     <section id="panel-remote" class="tab-panel" role="tabpanel" aria-labelledby="tab-remote">
       <article class="card">
         <div class="card-head">
-          <h2>Яркость экранов</h2>
+          <div class="head-title-row">
+            <h2>Яркость экранов</h2>
+            <button id="nightModeBtn" type="button" class="pill-btn night-pill" aria-pressed="false" aria-label="Тёплый ночной фильтр для глаз">
+              <span aria-hidden="true">🌙</span>
+              <span>Ночной</span>
+            </button>
+          </div>
           <span id="linkedBadge" class="chip" hidden>Связаны</span>
         </div>
         <div id="monitorsList" class="stack-md">
           <p class="muted-note">Загрузка мониторов...</p>
+        </div>
+        <div id="displayModeRow" class="display-mode-row">
+          <span class="timer-caption">Экраны</span>
+          <div class="segmented" role="group" aria-label="Режим экранов">
+            <button type="button" class="seg-btn" data-display-mode="internal" aria-pressed="false">Ноут</button>
+            <button type="button" class="seg-btn" data-display-mode="extend" aria-pressed="false">Оба</button>
+            <button type="button" class="seg-btn" data-display-mode="external" aria-pressed="false">Внешний</button>
+          </div>
         </div>
       </article>
 
@@ -98,6 +112,13 @@
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 19 22 12 13 5 13 19"></polygon><polygon points="2 19 11 12 2 5 2 19"></polygon></svg>
           </button>
         </div>
+        <button id="skipIntroBtn" type="button" class="btn btn-surface btn-intro" aria-label="Пропустить заставку или опенинг">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="5 4 15 12 5 20 5 4"></polygon>
+            <line x1="19" y1="5" x2="19" y2="19"></line>
+          </svg>
+          <span id="skipIntroLabel">Заставка (+85с)</span>
+        </button>
         <div class="media-secondary">
           <button type="button" class="btn btn-subtle" data-key="prev">Пред.</button>
           <button type="button" class="btn btn-subtle" data-key="f" aria-label="Полный экран (F)">Экран</button>
@@ -123,6 +144,15 @@
           <button type="button" class="btn btn-danger" data-power-confirm="shutdown" data-confirm-title="Выключить компьютер?" data-confirm-desc="Компьютер полностью выключится и закроет все программы." data-confirm-btn="Выключить">
             <span>Выкл ПК</span>
           </button>
+        </div>
+
+        <div id="powerProfileRow" class="power-profile-block">
+          <span class="timer-caption">Режим ноутбука</span>
+          <div class="segmented seg-full" role="group" aria-label="Производительность и шум ноутбука">
+            <button type="button" class="seg-btn" data-power-profile="quiet" aria-pressed="false">Тихий</button>
+            <button type="button" class="seg-btn" data-power-profile="balanced" aria-pressed="false">Баланс</button>
+            <button type="button" class="seg-btn" data-power-profile="turbo" aria-pressed="false">Турбо</button>
+          </div>
         </div>
 
         <div class="timer-block">
@@ -305,6 +335,32 @@
             <button type="button" class="seg-btn" data-seek-secs="10" aria-pressed="false">10 сек</button>
             <button type="button" class="seg-btn" data-seek-secs="15" aria-pressed="false">15 сек</button>
           </div>
+        </div>
+
+        <div class="setting-block">
+          <span class="setting-label">Длительность заставки (опенинга)</span>
+          <div class="segmented seg-four" role="group" aria-label="Длительность заставки">
+            <button type="button" class="seg-btn" data-intro-secs="60" aria-pressed="false">60с</button>
+            <button type="button" class="seg-btn is-active" data-intro-secs="85" aria-pressed="true">85с</button>
+            <button type="button" class="seg-btn" data-intro-secs="90" aria-pressed="false">90с</button>
+            <button type="button" class="seg-btn" data-intro-secs="120" aria-pressed="false">120с</button>
+          </div>
+        </div>
+
+        <div class="setting-block">
+          <span class="setting-label">Шаг стрелки → в видеоплеере</span>
+          <div class="segmented seg-two" role="group" aria-label="Шаг стрелки плеера">
+            <button type="button" class="seg-btn is-active" data-intro-step="5" aria-pressed="true">5 сек</button>
+            <button type="button" class="seg-btn" data-intro-step="10" aria-pressed="false">10 сек</button>
+          </div>
+        </div>
+
+        <div class="setting-block">
+          <div class="monitor-meta">
+            <label for="warmthRange" class="monitor-name">Теплота ночного фильтра</label>
+            <span id="warmthValue" class="value-badge">55%</span>
+          </div>
+          <input id="warmthRange" type="range" min="15" max="100" step="5" value="55">
         </div>
 
         <div class="setting-row">

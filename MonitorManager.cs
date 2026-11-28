@@ -9,15 +9,17 @@ public interface IMonitor
 {
     string Id { get; }
     string Name { get; }
+    string DeviceName { get; }
     bool IsInternal { get; }
     int GetBrightness();
     void SetBrightness(int brightness);
 }
 
-public class InternalMonitor(string id, string name) : IMonitor
+public class InternalMonitor(string id, string name, string deviceName = @"\\.\DISPLAY1") : IMonitor
 {
     public string Id { get; } = id;
     public string Name { get; } = name;
+    public string DeviceName { get; } = deviceName;
     public bool IsInternal => true;
 
     public int GetBrightness()
@@ -75,10 +77,11 @@ public class InternalMonitor(string id, string name) : IMonitor
     }
 }
 
-public class ExternalMonitor(string id, string name, int index) : IMonitor
+public class ExternalMonitor(string id, string name, int index, string deviceName = @"\\.\DISPLAY2") : IMonitor
 {
     public string Id { get; } = id;
     public string Name { get; } = name;
+    public string DeviceName { get; } = deviceName;
     public bool IsInternal => false;
     private readonly int _index = index;
 
@@ -136,8 +139,40 @@ internal static class MonitorApiHelper
         public int bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct MONITORINFOEX
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DISPLAY_DEVICE
+    {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceString;
+        public uint StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceKey;
+    }
+
     [DllImport("user32.dll")]
     public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
 
     [DllImport("dxva2.dll", EntryPoint = "GetNumberOfPhysicalMonitorsFromHMONITOR", SetLastError = true)]
     public static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, out uint pdwNumberOfPhysicalMonitors);
@@ -195,6 +230,32 @@ public static class MonitorManager
     {
         var monitors = new List<IMonitor>();
 
+        // 0. Map Windows GDI display names by PnP ID for accurate per-screen gamma control
+        var pnpToDisplay = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string fallbackPrimaryDisplay = @"\\.\DISPLAY1";
+        try
+        {
+            MonitorApiHelper.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate (IntPtr hMonitor, IntPtr hdcMonitor, ref MonitorApiHelper.RECT lprcMonitor, IntPtr dwData)
+            {
+                var mi = new MonitorApiHelper.MONITORINFOEX { cbSize = Marshal.SizeOf<MonitorApiHelper.MONITORINFOEX>() };
+                if (MonitorApiHelper.GetMonitorInfo(hMonitor, ref mi) && !string.IsNullOrWhiteSpace(mi.szDevice))
+                {
+                    if ((mi.dwFlags & 1) != 0)
+                        fallbackPrimaryDisplay = mi.szDevice;
+
+                    var monDev = new MonitorApiHelper.DISPLAY_DEVICE { cb = Marshal.SizeOf<MonitorApiHelper.DISPLAY_DEVICE>() };
+                    if (MonitorApiHelper.EnumDisplayDevices(mi.szDevice, 0, ref monDev, 0))
+                    {
+                        string? pnp = Remote.DisplayTopologyController.ExtractPnpSegment(monDev.DeviceID);
+                        if (!string.IsNullOrEmpty(pnp))
+                            pnpToDisplay[pnp] = mi.szDevice;
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+
         // 1. Discover internal laptop monitors via WMI
         try
         {
@@ -206,7 +267,11 @@ public static class MonitorManager
                 
                 var instanceName = mObj["InstanceName"]?.ToString() ?? string.Empty;
                 var friendlyName = "Встроенный экран";
-                monitors.Add(new InternalMonitor(instanceName, friendlyName));
+                string? pnp = Remote.DisplayTopologyController.ExtractPnpSegment(instanceName);
+                string devName = !string.IsNullOrEmpty(pnp) && pnpToDisplay.TryGetValue(pnp, out var mapped)
+                    ? mapped
+                    : fallbackPrimaryDisplay;
+                monitors.Add(new InternalMonitor(instanceName, friendlyName, devName));
             }
         }
         catch (Exception ex)
@@ -220,6 +285,11 @@ public static class MonitorManager
             int index = 0;
             MonitorApiHelper.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate (IntPtr hMonitor, IntPtr hdcMonitor, ref MonitorApiHelper.RECT lprcMonitor, IntPtr dwData)
             {
+                var mi = new MonitorApiHelper.MONITORINFOEX { cbSize = Marshal.SizeOf<MonitorApiHelper.MONITORINFOEX>() };
+                string gdiDevice = MonitorApiHelper.GetMonitorInfo(hMonitor, ref mi) && !string.IsNullOrWhiteSpace(mi.szDevice)
+                    ? mi.szDevice
+                    : @"\\.\DISPLAY2";
+
                 if (MonitorApiHelper.GetNumberOfPhysicalMonitorsFromHMONITOR(hMonitor, out var numPhysicalMonitors) && numPhysicalMonitors > 0)
                 {
                     var physicalMonitors = new MonitorApiHelper.PHYSICAL_MONITOR[numPhysicalMonitors];
@@ -239,7 +309,8 @@ public static class MonitorManager
                                 monitors.Add(new ExternalMonitor(
                                     $"External_{index}_{i}",
                                     description,
-                                    index
+                                    index,
+                                    gdiDevice
                                 ));
                             }
                             index++;

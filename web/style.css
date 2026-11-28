@@ -1204,6 +1204,73 @@
       transition: none;
     }
   }
+
+  /* Night Mode, Deep Brightness, Display Switch, Intro Skip, Laptop Power Profile */
+  .night-pill[aria-pressed="true"] {
+    border-color: rgba(245, 158, 11, 0.6);
+    background: var(--warn-soft);
+    color: #fde68a;
+  }
+
+  input[type="range"][data-night="true"] {
+    --slider-fill-color: var(--warn);
+  }
+
+  input[type="range"][data-night="true"]::-webkit-slider-thumb {
+    box-shadow: 0 0 10px rgba(245, 158, 11, 0.55);
+  }
+
+  .value-badge[data-night="true"] {
+    color: #fcd34d;
+  }
+
+  .display-mode-row,
+  .power-profile-block {
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+    display: grid;
+    gap: 8px;
+  }
+
+  .display-mode-row .segmented {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .display-mode-row .seg-btn {
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+
+  .seg-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-intro {
+    inline-size: 100%;
+    border-color: rgba(99, 102, 241, 0.4);
+    background: rgba(99, 102, 241, 0.12);
+    color: #e0e7ff;
+  }
+
+  .seg-four {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .seg-two {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #settingsDialog .dialog-sheet {
+    max-block-size: min(88dvh, 760px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
 }
 
 @media (max-width: 360px) {

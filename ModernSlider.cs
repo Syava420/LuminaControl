@@ -18,14 +18,34 @@ public class ModernSlider : UserControl
     
     private bool _isDragging;
 
+    public static readonly DependencyProperty MinimumProperty =
+        DependencyProperty.Register(nameof(Minimum), typeof(double), typeof(ModernSlider),
+            new FrameworkPropertyMetadata(0.0, (d, _) => ((ModernSlider)d).UpdateVisuals()));
+
+    public static readonly DependencyProperty MaximumProperty =
+        DependencyProperty.Register(nameof(Maximum), typeof(double), typeof(ModernSlider),
+            new FrameworkPropertyMetadata(100.0, (d, _) => ((ModernSlider)d).UpdateVisuals()));
+
     public static readonly DependencyProperty ValueProperty =
         DependencyProperty.Register(nameof(Value), typeof(double), typeof(ModernSlider),
             new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnValueChangedInternal));
 
+    public double Minimum
+    {
+        get => (double)GetValue(MinimumProperty);
+        set => SetValue(MinimumProperty, value);
+    }
+
+    public double Maximum
+    {
+        get => (double)GetValue(MaximumProperty);
+        set => SetValue(MaximumProperty, value);
+    }
+
     public double Value
     {
         get => (double)GetValue(ValueProperty);
-        set => SetValue(ValueProperty, Math.Clamp(value, 0, 100));
+        set => SetValue(ValueProperty, Math.Clamp(value, Minimum, Maximum));
     }
 
     public event RoutedPropertyChangedEventHandler<double>? ValueChanged;
@@ -156,8 +176,10 @@ public class ModernSlider : UserControl
         if (trackWidth <= 0) return;
 
         double relativeX = p.X - 8;
-        double percentage = (relativeX / trackWidth) * 100;
-        Value = Math.Clamp(percentage, 0, 100);
+        double ratio = Math.Clamp(relativeX / trackWidth, 0.0, 1.0);
+        double min = Minimum;
+        double max = Maximum;
+        Value = Math.Clamp(min + ratio * (max - min), min, max);
     }
 
     private void UpdateVisuals()
@@ -166,7 +188,8 @@ public class ModernSlider : UserControl
         double trackWidth = width - 16;
         if (trackWidth <= 0) return;
 
-        double ratio = Value / 100.0;
+        double span = Maximum - Minimum;
+        double ratio = span > 0 ? Math.Clamp((Value - Minimum) / span, 0.0, 1.0) : 0.0;
         _trackFillTransform.ScaleX = ratio;
         _thumbTransform.X = trackWidth * ratio;
     }

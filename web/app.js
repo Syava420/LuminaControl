@@ -2,6 +2,7 @@ import { initSettings, attachDialogLightDismissFallback } from './settings.js';
 import { initTouchpad } from './touchpad.js';
 import { initKeyboard } from './keyboard.js';
 import { initDevices } from './devices.js';
+import { initDisplayControls } from './display.js';
 
 const urlParams = new URLSearchParams(location.search);
 const urlToken = urlParams.get('token');
@@ -17,8 +18,6 @@ if (manifestLink && token && !manifestLink.getAttribute('href')?.includes('token
 const pcNameEl = document.getElementById('pcName');
 const statusBtn = document.getElementById('statusBtn');
 const statusLabel = document.getElementById('statusLabel');
-const monitorsListEl = document.getElementById('monitorsList');
-const linkedBadgeEl = document.getElementById('linkedBadge');
 const volumeSlider = document.getElementById('volumeSlider');
 const volumeValueEl = document.getElementById('volumeValue');
 const muteBtn = document.getElementById('muteBtn');
@@ -26,6 +25,8 @@ const muteIconOn = document.getElementById('muteIconOn');
 const muteIconOff = document.getElementById('muteIconOff');
 const seekBackLabel = document.getElementById('seekBackLabel');
 const seekFwdLabel = document.getElementById('seekFwdLabel');
+const skipIntroBtn = document.getElementById('skipIntroBtn');
+const skipIntroLabel = document.getElementById('skipIntroLabel');
 const toastEl = document.getElementById('toast');
 const blockedToast = document.getElementById('blockedToast');
 const blockedToastText = document.getElementById('blockedToastText');
@@ -51,10 +52,10 @@ let pendingPowerAction = null;
 let selectedTimerMode = 'sleep';
 let currentMuted = false;
 let isDraggingVolume = false;
-const draggingMonitors = new Set();
 
 let touchpadApi = null;
 let devicesApi = null;
+let displayApi = null;
 
 function syncSliderVisual(slider, customText) {
   if (!slider) return;
@@ -280,6 +281,8 @@ function connectWebSocket() {
       if (msg.type === 'state') applyFullState(msg.data);
       else if (msg.type === 'audio') renderAudio(msg.data);
       else if (msg.type === 'timer') renderTimer(msg.data);
+      else if (msg.type === 'night') displayApi?.renderNight(msg.data);
+      else if (msg.type === 'power_profile') displayApi?.renderPowerProfile(msg.data?.profile);
       else if (msg.type === 'input_blocked') showBlockedNotice(msg.data?.message);
     } catch {}
   });
@@ -319,107 +322,6 @@ async function refreshHttpState() {
   } catch {}
 }
 
-function renderMonitors(monitors, linked) {
-  linkedBadgeEl.hidden = !linked;
-
-  if (!Array.isArray(monitors) || monitors.length === 0) {
-    monitorsListEl.innerHTML = '<p class="muted-note">Мониторы не найдены</p>';
-    return;
-  }
-
-  const existingIds = [...monitorsListEl.querySelectorAll('[data-monitor-id]')].map(el => el.dataset.monitorId);
-  const incomingIds = monitors.map(m => m.id);
-  const sameStructure =
-    existingIds.length === incomingIds.length &&
-    existingIds.every((id, i) => id === incomingIds[i]);
-
-  if (sameStructure) {
-    for (const m of monitors) {
-      if (draggingMonitors.has(m.id)) continue;
-      const row = monitorsListEl.querySelector(`[data-monitor-id="${CSS.escape(m.id)}"]`);
-      if (!row) continue;
-      const slider = row.querySelector('input[type="range"]');
-      const badge = row.querySelector('.value-badge');
-      if (slider && badge) {
-        slider.value = String(m.brightness);
-        syncSliderVisual(slider);
-        badge.textContent = `${m.brightness}%`;
-      }
-    }
-    return;
-  }
-
-  monitorsListEl.innerHTML = '';
-  for (const m of monitors) {
-    const row = document.createElement('div');
-    row.className = 'monitor-row';
-    row.dataset.monitorId = m.id;
-
-    const meta = document.createElement('div');
-    meta.className = 'monitor-meta';
-
-    const name = document.createElement('span');
-    name.className = 'monitor-name';
-    name.textContent = m.name;
-
-    const val = document.createElement('span');
-    val.className = 'value-badge';
-    val.textContent = `${m.brightness}%`;
-
-    meta.append(name, val);
-
-    const slider = document.createElement('input');
-    slider.type = 'range';
-    slider.min = '0';
-    slider.max = '100';
-    slider.step = '1';
-    slider.value = String(m.brightness);
-    slider.setAttribute('aria-label', `Яркость: ${m.name}`);
-    syncSliderVisual(slider);
-
-    let lastSent = 0;
-    let pendingTimer = null;
-
-    const pushBrightness = () => {
-      const num = Number(slider.value);
-      sendReliable(
-        { type: 'brightness', id: m.id, value: num },
-        '/api/brightness',
-        { id: m.id, value: num }
-      ).catch(() => {});
-    };
-
-    slider.addEventListener('pointerdown', () => draggingMonitors.add(m.id));
-    const endDrag = () => {
-      if (draggingMonitors.has(m.id)) {
-        draggingMonitors.delete(m.id);
-        pushBrightness();
-      }
-    };
-    slider.addEventListener('pointerup', endDrag);
-    slider.addEventListener('pointercancel', endDrag);
-
-    slider.addEventListener('input', () => {
-      syncSliderVisual(slider);
-      val.textContent = `${slider.value}%`;
-      const now = performance.now();
-      clearTimeout(pendingTimer);
-      if (now - lastSent >= 45) {
-        lastSent = now;
-        pushBrightness();
-      } else {
-        pendingTimer = setTimeout(() => {
-          lastSent = performance.now();
-          pushBrightness();
-        }, 45);
-      }
-    });
-
-    row.append(meta, slider);
-    monitorsListEl.append(row);
-  }
-}
-
 function renderAudio(audio) {
   if (!audio) return;
   currentMuted = Boolean(audio.muted);
@@ -456,7 +358,10 @@ function renderTimer(timer) {
 function applyFullState(state) {
   if (!state) return;
   pcNameEl.textContent = state.computerName || 'Компьютер';
-  renderMonitors(state.monitors, Boolean(state.linked));
+  displayApi?.renderMonitors(state.monitors, Boolean(state.linked));
+  displayApi?.renderNight(state.night);
+  displayApi?.renderDisplayMode(state.display);
+  displayApi?.renderPowerProfile(state.powerProfile);
   renderAudio(state.audio);
   renderTimer(state.timer);
 }
@@ -466,9 +371,34 @@ const { prefs } = initSettings({
     seekBackLabel.textContent = `−${secs}с`;
     seekFwdLabel.textContent = `+${secs}с`;
   },
+  onIntroConfigChange: (secs) => {
+    if (skipIntroLabel) skipIntroLabel.textContent = `Заставка (+${secs}с)`;
+  },
+  onWarmthChange: (warmth) => {
+    displayApi?.syncNightWarmth(warmth);
+  },
   syncSliderVisual,
   showToast,
   haptic
+});
+
+displayApi = initDisplayControls({
+  sendReliable,
+  syncSliderVisual,
+  getNightWarmth: () => prefs.nightWarmth,
+  haptic,
+  showToast
+});
+
+skipIntroBtn?.addEventListener('click', () => {
+  haptic();
+  sendReliable(
+    { type: 'skip_intro', seconds: prefs.introSeconds, stepSeconds: prefs.introStepSeconds },
+    '/api/media/skip-intro',
+    { seconds: prefs.introSeconds, stepSeconds: prefs.introStepSeconds }
+  ).then(() => {
+    showToast(`Перемотка +${prefs.introSeconds}с`);
+  }).catch(() => {});
 });
 
 touchpadApi = initTouchpad({
