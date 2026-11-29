@@ -411,8 +411,6 @@
               <span>Подключения и сессии</span>
               <span id="dropConnCountBadge" class="tg-menu-badge"></span>
             </button>
-            <button type="button" class="tg-menu-item" role="menuitem" data-native-action="scan-qr">Сканировать QR</button>
-            <button type="button" class="tg-menu-item" role="menuitem" data-native-action="setup-pc">Вставить ссылку…</button>
           </div>
           <div class="tg-menu-sep"></div>
           <button type="button" class="tg-menu-item is-danger" role="menuitem" data-menu-action="clear-chat">Очистить переписку</button>
@@ -569,37 +567,104 @@
   <dialog id="dropConnectionsDialog" class="conn-dialog" closedby="any" aria-labelledby="dropConnTitle">
     <div class="dialog-sheet conn-sheet">
       <div class="dialog-head">
-        <h2 id="dropConnTitle">Подключения и сессии</h2>
-        <div class="conn-head-actions">
-          <button id="dropConnRefreshBtn" type="button" class="btn btn-subtle btn-compact" title="Обновить поиск по Wi-Fi">↻</button>
-          <button id="dropConnCloseBtn" type="button" class="btn btn-subtle btn-compact" aria-label="Закрыть подключения">✕</button>
-        </div>
+        <h2 id="dropConnTitle">Подключения</h2>
+        <button id="dropConnCloseBtn" type="button" class="btn btn-subtle btn-compact" aria-label="Закрыть подключения">✕</button>
       </div>
 
-      <div id="dropConnActiveCard" class="conn-active-banner"></div>
-      <div id="dropConnErrorBanner" class="conn-error-banner" hidden></div>
-      <div id="dropConnPairBanner" class="conn-pair-banner" hidden></div>
-
-      <div class="conn-quick-actions">
-        <button id="dropConnScanQrBtn" type="button" class="btn btn-accent btn-compact">QR-скан</button>
-        <button id="dropConnHostLocalBtn" type="button" class="btn btn-surface btn-compact">Мой QR</button>
-        <button id="dropConnPasteLinkBtn" type="button" class="btn btn-surface btn-compact">Ссылка</button>
+      <div id="dropConnTabs" class="segmented seg-full" role="tablist" aria-label="Режим подключения">
+        <button id="dropConnTabConnectBtn" type="button" class="seg-btn is-active" data-conn-tab="connect" aria-selected="true">Подключиться</button>
+        <button id="dropConnTabShareBtn" type="button" class="seg-btn" data-conn-tab="share" aria-selected="false">Раздать QR</button>
       </div>
 
-      <section class="conn-section">
-        <div class="conn-sec-head">
-          <span>Рядом в Wi-Fi</span>
-          <span id="dropConnScanHint" class="conn-sec-hint"></span>
-        </div>
-        <div id="dropDiscoveredList" class="conn-list"></div>
-      </section>
+      <div id="dropConnConnectPane" class="conn-pane">
+        <div id="dropConnActiveCard" class="conn-active-banner"></div>
+        <div id="dropConnErrorBanner" class="conn-error-banner" hidden></div>
+        <div id="dropConnPairBanner" class="conn-pair-banner" hidden></div>
 
-      <section class="conn-section">
-        <div class="conn-sec-head">
-          <span>Сохранённые сессии</span>
+        <form id="dropConnManualForm" class="conn-link-pill">
+          <input id="dropConnUrlInput" class="conn-link-input" type="url" autocomplete="off" spellcheck="false" placeholder="Вставь ссылку http://... или сканируй" aria-label="Ссылка подключения">
+          <button id="dropConnInlineQrBtn" type="button" class="conn-pill-cam-btn" aria-label="Сканировать QR-код" title="Сканировать QR">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+              <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+              <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+              <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+              <rect x="7" y="7" width="4" height="4" rx="0.5"></rect>
+              <rect x="13" y="7" width="4" height="4" rx="0.5"></rect>
+              <rect x="7" y="13" width="4" height="4" rx="0.5"></rect>
+              <path d="M13 13h4v4h-2"></path>
+            </svg>
+          </button>
+          <button type="submit" class="btn btn-accent btn-compact">Войти</button>
+        </form>
+
+        <section class="conn-section">
+          <div class="conn-sec-head">
+            <span>Рядом в Wi-Fi</span>
+            <div class="conn-sec-right">
+              <span id="dropConnScanHint" class="conn-sec-hint"></span>
+              <button id="dropConnRefreshBtn" type="button" class="conn-mini-btn" title="Обновить поиск по Wi-Fi">↻</button>
+            </div>
+          </div>
+          <div id="dropDiscoveredList" class="conn-list"></div>
+        </section>
+
+        <section class="conn-section">
+          <div class="conn-sec-head">
+            <span>Сохранённые сессии</span>
+          </div>
+          <div id="dropSessionsList" class="conn-list"></div>
+        </section>
+      </div>
+
+      <div id="dropConnSharePane" class="conn-pane" hidden>
+        <div id="dropShareNetSeg" class="segmented seg-full" role="group" aria-label="Способ раздачи">
+          <button id="dropShareModeNetworkBtn" type="button" class="seg-btn is-active" data-share-mode="network" aria-pressed="true">В этой Wi-Fi</button>
+          <button id="dropShareModeHotspotBtn" type="button" class="seg-btn" data-share-mode="hotspot" aria-pressed="false">Точка (SHAREit)</button>
         </div>
-        <div id="dropSessionsList" class="conn-list"></div>
-      </section>
+
+        <div id="dropShareScopeSeg" class="segmented seg-full" role="group" aria-label="Права по QR" hidden>
+          <button id="dropShareScopeChatBtn" type="button" class="seg-btn is-active" data-share-scope="chat" aria-pressed="true">Только чат</button>
+          <button id="dropShareScopeFullBtn" type="button" class="seg-btn" data-share-scope="full" aria-pressed="false">Полный пульт</button>
+        </div>
+
+        <div id="dropShareHotspotControls" class="conn-hotspot-box" hidden>
+          <div id="dropShareHotspotStartRow" class="conn-hotspot-start">
+            <p class="muted-note">Телефон сам поднимет временную точку Wi-Fi без интернета — пароль вводить не придётся.</p>
+            <button id="dropShareHotspotToggleBtn" type="button" class="btn btn-accent btn-compact">Включить точку Wi-Fi</button>
+          </div>
+
+          <div id="dropShareHotspotActiveBar" class="conn-hotspot-active" hidden>
+            <div class="conn-hotspot-creds">
+              <strong id="dropHotspotSsidLabel">Wi-Fi</strong>
+              <span id="dropHotspotPassLabel">Пароль</span>
+            </div>
+            <button id="dropShareHotspotStopBtn" type="button" class="btn btn-danger btn-compact">Выкл</button>
+          </div>
+
+          <div id="dropShareAudienceSeg" class="segmented seg-full" role="group" aria-label="Кому показать QR" hidden>
+            <button id="dropShareAudAppBtn" type="button" class="seg-btn is-active" data-hotspot-aud="app" aria-pressed="true">1 скан (App)</button>
+            <button id="dropShareAudBrowserBtn" type="button" class="seg-btn" data-hotspot-aud="browser" aria-pressed="false">2 шага (Браузер)</button>
+          </div>
+
+          <div id="dropShareBrowserStepSeg" class="segmented seg-full" role="group" aria-label="Шаг браузера" hidden>
+            <button id="dropShareStepWifiBtn" type="button" class="seg-btn is-active" data-browser-step="wifi" aria-pressed="true">1. Сеть Wi-Fi</button>
+            <button id="dropShareStepChatBtn" type="button" class="seg-btn" data-browser-step="chat" aria-pressed="false">2. Чат</button>
+          </div>
+        </div>
+
+        <p id="dropShareDesc" class="muted-note"></p>
+        <div id="dropShareQrBox" class="qr-box-frame">
+          <img id="dropShareQrImg" class="qr-box-img" alt="QR код для подключения">
+        </div>
+
+        <div class="conn-copy-row">
+          <input id="dropShareUrlField" class="qr-url-field" type="text" readonly aria-label="Ссылка или данные сети">
+          <button id="dropShareCopyBtn" type="button" class="btn btn-accent btn-compact">Копир.</button>
+        </div>
+
+        <button id="dropShareSysHotspotBtn" type="button" class="conn-subtle-link">Открыть системную точку доступа ↗</button>
+      </div>
     </div>
   </dialog>
 

@@ -115,7 +115,7 @@ export function createChatOverlays({
   onClearChat,
   onBackToRemote
 }) {
-  const connections = createConnectionsController({ haptic, showToast });
+  const connections = createConnectionsController({ token, haptic, showToast, isChatOnlyFn });
   const ctxDialog = document.getElementById('dropContextDialog');
   const ctxPreview = document.getElementById('dropContextPreview');
   const ctxActions = document.getElementById('dropContextActions');
@@ -331,11 +331,7 @@ export function createChatOverlays({
 
     const nativeAct = item.dataset.nativeAction;
     if (nativeAct === 'connections') {
-      connections.open();
-    } else if (nativeAct === 'scan-qr' && typeof window.LuminaNative?.scanPcQr === 'function') {
-      window.LuminaNative.scanPcQr();
-    } else if (nativeAct === 'setup-pc' && typeof window.LuminaNative?.openPcSetup === 'function') {
-      window.LuminaNative.openPcSetup();
+      connections.open('connect');
     }
   });
 
@@ -361,6 +357,7 @@ export function createChatOverlays({
     triggerFileDownload,
     buildDownloadUrl,
     syncMenuState,
-    getNativeBridgeState
+    getNativeBridgeState,
+    openConnections: (tab) => connections.open(tab)
   };
 }

@@ -402,7 +402,14 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
 
   dropPickBtn?.addEventListener('click', () => { haptic?.(); dropFileInput?.click(); });
   dropFileInput?.addEventListener('change', () => { if (dropFileInput.files?.length) enqueueFiles(dropFileInput.files); });
-  dropQrBtn?.addEventListener('click', () => { haptic?.(); openQrModal({ mode: 'chat' }); });
+  dropQrBtn?.addEventListener('click', () => {
+    haptic?.();
+    if (overlays.getNativeBridgeState()) {
+      overlays.openConnections('share');
+    } else {
+      openQrModal({ mode: 'chat' });
+    }
+  });
   dropPeerBtn?.addEventListener('click', () => { haptic?.(); openDeviceDialog(); });
 
   qrModeChat?.addEventListener('click', () => openQrModal({ mode: 'chat' }));
