@@ -549,7 +549,35 @@ import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile 
   }
 
   window.addEventListener('wendy-open-panel', () => {
-    window.dispatchEvent(new CustomEvent('lumina-open-connections', { detail: { tab: 'connect' } }));
+    if (native) {
+      window.dispatchEvent(new CustomEvent('lumina-open-connections', { detail: { tab: 'connect' } }));
+      return;
+    }
+    let pcConnDlg = document.getElementById('wendyPcConnDialog');
+    if (!pcConnDlg) {
+      pcConnDlg = document.createElement('dialog');
+      pcConnDlg.id = 'wendyPcConnDialog';
+      pcConnDlg.className = 'conn-dialog';
+      pcConnDlg.innerHTML = `
+        <div class="dialog-sheet conn-sheet">
+          <div class="dialog-head">
+            <h2>WendyDrop (к другу)</h2>
+            <button id="wendyPcConnCloseBtn" type="button" class="btn btn-subtle btn-compact" aria-label="Закрыть">✕</button>
+          </div>
+          <div id="wendyPcConnSlot"></div>
+        </div>
+      `;
+      document.body.appendChild(pcConnDlg);
+      document.getElementById('wendyPcConnCloseBtn')?.addEventListener('click', () => pcConnDlg.close());
+      pcConnDlg.addEventListener('close', () => syncPolling());
+    }
+    const slot = document.getElementById('wendyPcConnSlot');
+    const sec = connMount.querySelector('.wendy-section');
+    if (slot && sec && sec.parentElement !== slot) slot.appendChild(sec);
+    adapter.startDiscovery();
+    if (!pcConnDlg.open) pcConnDlg.showModal();
+    renderAll();
+    syncPolling();
   });
   refreshBtn?.addEventListener('click', () => adapter.startDiscovery());
   window.addEventListener('wendy-native-update', renderAll);
