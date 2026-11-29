@@ -67,6 +67,8 @@ public sealed partial class RemoteServer : IDisposable
             ["/drop-audio.js"] = ("web.drop-audio.js", "application/javascript; charset=utf-8"),
             ["/drop-overlays.js"] = ("web.drop-overlays.js", "application/javascript; charset=utf-8"),
             ["/drop-connections.js"] = ("web.drop-connections.js", "application/javascript; charset=utf-8"),
+            ["/wendy-bridge.css"] = ("web.wendy-bridge.css", "text/css; charset=utf-8"), // WendyDrop bridge
+            ["/wendy-bridge.js"] = ("web.wendy-bridge.js", "application/javascript; charset=utf-8"), // WendyDrop bridge
             ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
             ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
             ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png"),
