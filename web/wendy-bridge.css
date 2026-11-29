@@ -2,8 +2,19 @@
  * Isolated styles for the optional WendyDrop compatibility bridge.
  * Delete this file together with web/wendy-bridge.js and package com.luminacontrol.mobile.wendydrop to remove cleanly.
  */
-.wendy-section {
-  margin-top: 4px;
+.wendy-section { margin-top: 4px; }
+
+.wendy-head-nick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dfe7f6;
+  font-size: 12px;
+  cursor: pointer;
 }
 
 .wendy-pin-row {
@@ -24,11 +35,9 @@
   background: rgba(15, 19, 28, 0.72);
   color: #f3f5f9;
   font-size: 13px;
-  letter-spacing: 0.12em;
 }
 
 .wendy-pin-input::placeholder {
-  letter-spacing: normal;
   color: rgba(212, 219, 232, 0.55);
 }
 
@@ -58,6 +67,7 @@
 }
 
 .wendy-room-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -68,8 +78,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 10px 12px;
   background: rgba(22, 28, 41, 0.96);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -79,6 +89,13 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.wendy-room-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .wendy-room-title {
@@ -94,13 +111,20 @@
   color: rgba(210, 220, 238, 0.68);
 }
 
-.wendy-room-sub.is-ok {
-  color: #5ce08a;
+.wendy-room-sub.is-ok { color: #5ce08a; }
+.wendy-room-sub.is-warn { color: #f6c453; }
+.wendy-room-sub.is-err { color: #ff7a84; }
+
+.wendy-nick-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  padding: 8px 12px;
+  background: rgba(18, 24, 36, 0.96);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.wendy-room-sub.is-err {
-  color: #ff7a84;
-}
+.wendy-nick-bar[hidden] { display: none; }
 
 .wendy-room-list {
   flex: 1 1 auto;
@@ -146,7 +170,7 @@
 }
 
 .wendy-msg.is-mine .wendy-msg-sender {
-  display: none;
+  color: rgba(226, 236, 255, 0.85);
 }
 
 .wendy-msg-text {
@@ -154,6 +178,17 @@
   line-height: 1.38;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.wendy-msg-thumb {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: rgba(0, 0, 0, 0.28);
+  cursor: pointer;
 }
 
 .wendy-msg-file {
@@ -197,4 +232,48 @@
   background: rgba(11, 15, 22, 0.85);
   color: #f3f5f9;
   font-size: 14px;
+}
+
+.wendy-viewer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: rgba(7, 10, 16, 0.97);
+}
+
+.wendy-viewer[hidden] { display: none; }
+
+.wendy-viewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.wendy-viewer-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wendy-viewer-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.wendy-viewer-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
 }
