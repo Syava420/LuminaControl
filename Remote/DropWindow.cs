@@ -378,8 +378,26 @@ public sealed class DropWindow : Window
             {
                 Header = header,
                 Foreground = Styles.BrushText,
-                Background = Brushes.Transparent
+                Background = Brushes.Transparent,
+                Padding = new Thickness(12, 7, 14, 7),
+                FontFamily = Styles.MainFont,
+                FontSize = 12.5
             };
+            var tpl = new ControlTemplate(typeof(MenuItem));
+            var bd = new FrameworkElementFactory(typeof(Border));
+            bd.Name = "Bd";
+            bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(MenuItem.BackgroundProperty));
+            bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(MenuItem.PaddingProperty));
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.ContentSourceProperty, "Header");
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0x28, 0x32, 0x44)), "Bd"));
+            tpl.Triggers.Add(hover);
+            item.Template = tpl;
             item.Click += (_, _) => action();
             return item;
         }

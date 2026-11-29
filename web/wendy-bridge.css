@@ -153,7 +153,7 @@
   cursor: pointer;
 }
 
-.wendy-msg-text { font-size: 14px; line-height: 1.38; white-space: pre-wrap; word-break: break-word; }
+.wendy-msg-text { font-size: 14px; line-height: 1.38; white-space: pre-wrap; word-break: break-word; user-select: text; }
 
 .wendy-msg-thumb {
   display: block;
@@ -167,7 +167,7 @@
 }
 
 .wendy-msg-file { display: flex; flex-direction: column; gap: 6px; }
-.wendy-msg-filename { font-size: 13px; font-weight: 600; word-break: break-word; }
+.wendy-msg-filename { font-size: 13px; font-weight: 600; word-break: break-word; user-select: text; }
 
 .wendy-msg-meta {
   display: flex;
