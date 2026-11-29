@@ -29,7 +29,9 @@ public sealed record RemoteStateDto(
     bool IsElevated,
     RgbStateDto? Rgb,
     DropStateDto Drop,
-    bool ChatOnly = false
+    bool ChatOnly = false,
+    string DeviceId = "",
+    string DeviceName = ""
 );
 
 internal enum RemoteAuthScope
@@ -62,7 +64,9 @@ public sealed partial class RemoteServer : IDisposable
             ["/screen-view.js"] = ("web.screen-view.js", "application/javascript; charset=utf-8"),
             ["/drop.js"] = ("web.drop.js", "application/javascript; charset=utf-8"),
             ["/drop-chat.js"] = ("web.drop-chat.js", "application/javascript; charset=utf-8"),
+            ["/drop-audio.js"] = ("web.drop-audio.js", "application/javascript; charset=utf-8"),
             ["/drop-overlays.js"] = ("web.drop-overlays.js", "application/javascript; charset=utf-8"),
+            ["/drop-connections.js"] = ("web.drop-connections.js", "application/javascript; charset=utf-8"),
             ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
             ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
             ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png"),
@@ -262,6 +266,7 @@ public sealed partial class RemoteServer : IDisposable
     {
         bool handedOffToWebSocket = false;
         NetworkStream? stream = null;
+        string remoteIp = (tcp.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? string.Empty;
         try
         {
             stream = tcp.GetStream();
@@ -309,7 +314,7 @@ public sealed partial class RemoteServer : IDisposable
                 return;
             }
 
-            await RouteHttpRequestAsync(stream, req, ct).ConfigureAwait(false);
+            await RouteHttpRequestAsync(stream, req, remoteIp, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         catch (IOException) { }
@@ -327,7 +332,7 @@ public sealed partial class RemoteServer : IDisposable
         }
     }
 
-    private async Task RouteHttpRequestAsync(NetworkStream stream, ParsedHttpRequest req, CancellationToken ct)
+    private async Task RouteHttpRequestAsync(NetworkStream stream, ParsedHttpRequest req, string remoteIp, CancellationToken ct)
     {
         if (string.Equals(req.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
         {
@@ -349,6 +354,11 @@ public sealed partial class RemoteServer : IDisposable
                 await HttpHelper.WriteResponseAsync(stream, 204, "No Content", "image/x-icon", [], null, ct).ConfigureAwait(false);
                 return;
             }
+        }
+
+        if (await TryHandleUnauthenticatedPublicRouteAsync(stream, req, remoteIp, ct).ConfigureAwait(false))
+        {
+            return;
         }
 
         RemoteAuthScope scope = ResolveAuthScope(req.Token);
@@ -1023,7 +1033,9 @@ public sealed partial class RemoteServer : IDisposable
                 false,
                 null,
                 _drop.GetState(),
-                ChatOnly: true
+                ChatOnly: true,
+                DeviceId: _deviceId,
+                DeviceName: _deviceName
             );
         }
 
@@ -1040,7 +1052,9 @@ public sealed partial class RemoteServer : IDisposable
             StartupManager.IsElevated(),
             _rgb.GetStateSnapshot(),
             _drop.GetState(),
-            ChatOnly: false
+            ChatOnly: false,
+            DeviceId: _deviceId,
+            DeviceName: _deviceName
         );
     }
 

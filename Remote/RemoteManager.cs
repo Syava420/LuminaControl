@@ -28,6 +28,7 @@ public sealed class RemoteManager : IDisposable
     public RgbController Rgb { get; }
     public DropController Drop { get; }
     public RemoteServer Server { get; }
+    private readonly LanDiscoveryService _discovery;
 
     public Action<string, int>? OnRemoteBrightnessRequested { get; set; }
     public Action? OnRefreshMonitorsRequested { get; set; }
@@ -54,11 +55,20 @@ public sealed class RemoteManager : IDisposable
             () => OnRefreshMonitorsRequested?.Invoke()
         );
 
+        Server.UpdateIdentity(Config.DeviceId, Config.DeviceName);
+        Server.PairApprovalHandler = (clientName, remoteIp, scope) =>
+            PairApprovalWindow.RequestApprovalAsync(clientName, remoteIp, scope);
         Server.StatusChanged += () => StateUpdated?.Invoke();
+
+        _discovery = new LanDiscoveryService(() =>
+            (Config.DeviceId, Config.DeviceName, Server.ActualPort > 0 ? Server.ActualPort : Config.Port));
 
         if (Config.Enabled)
         {
-            Server.Start(Config.Port, Config.Token, Config.ChatToken);
+            if (Server.Start(Config.Port, Config.Token, Config.ChatToken))
+            {
+                _discovery.Start();
+            }
         }
 
         _ = Task.Run(() => Rgb.InitializeStartup(DisplayTopologyController.GetDisplayModeState().Mode));
@@ -108,9 +118,15 @@ public sealed class RemoteManager : IDisposable
         RemoteSettings.Save(Config);
 
         if (enabled)
-            Server.Start(Config.Port, Config.Token, Config.ChatToken);
+        {
+            if (Server.Start(Config.Port, Config.Token, Config.ChatToken))
+                _discovery.Start();
+        }
         else
+        {
+            _discovery.Stop();
             Server.Stop();
+        }
 
         StateUpdated?.Invoke();
     }
@@ -262,6 +278,7 @@ public sealed class RemoteManager : IDisposable
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _netRefreshTimer?.Dispose();
+        _discovery.Dispose();
         Server.Dispose();
         Rgb.Dispose();
         Power.Dispose();

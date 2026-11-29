@@ -50,7 +50,7 @@ internal sealed class PrefixedBoundedStream : Stream
             return fromPrefix;
         }
 
-        _idleCts.CancelAfter(45_000);
+        _idleCts.CancelAfter(90_000);
         try
         {
             int read = await _inner.ReadAsync(buffer[..maxCopy], _idleCts.Token).ConfigureAwait(false);

@@ -1,4 +1,5 @@
 import { attachDialogLightDismissFallback } from './settings.js';
+import { createConnectionsController } from './drop-connections.js';
 
 function isSafeHttpUrl(url) {
   if (!url) return false;
@@ -12,7 +13,7 @@ function isSafeHttpUrl(url) {
 
 export function bindBubbleGestures(
   bubbleEl,
-  { allowTapOpen = false, ignoreSelector = 'a, .chat-upload-action', onOpenMenu, onPrimaryTap } = {}
+  { allowTapOpen = false, ignoreSelector = 'a, .chat-upload-action, .tg-audio-control', onOpenMenu } = {}
 ) {
   let pressTimer = null;
   let animTimer = null;
@@ -64,12 +65,12 @@ export function bindBubbleGestures(
         markLongPressed();
         onOpenMenu?.(bubbleEl);
       }
-    }, 350);
+    }, 380);
   });
 
   bubbleEl.addEventListener('pointermove', (e) => {
     if (pointerId !== e.pointerId) return;
-    if (Math.hypot(e.clientX - startX, e.clientY - startY) > 8) {
+    if (Math.hypot(e.clientX - startX, e.clientY - startY) > 16) {
       moved = true;
       clearTimers();
     }
@@ -83,9 +84,7 @@ export function bindBubbleGestures(
     clearTimers();
     if (wasLong || wasMoved) return;
     if (ignoreSelector && e.target.closest(ignoreSelector)) return;
-    if (typeof onPrimaryTap === 'function') {
-      onPrimaryTap(e);
-    } else if (allowTapOpen) {
+    if (allowTapOpen) {
       onOpenMenu?.(bubbleEl);
     }
   };
@@ -93,7 +92,7 @@ export function bindBubbleGestures(
   bubbleEl.addEventListener('pointerup', endPointer);
   bubbleEl.addEventListener('pointercancel', () => { pointerId = null; clearTimers(); });
   bubbleEl.addEventListener('contextmenu', (e) => {
-    if (e.target.closest('a')) return;
+    if (e.target.closest('a, .tg-audio-control')) return;
     e.preventDefault();
     clearTimers();
     markLongPressed();
@@ -104,6 +103,7 @@ export function bindBubbleGestures(
 export function createChatOverlays({
   token,
   haptic,
+  showToast,
   isChatOnlyFn,
   getMyDeviceName,
   onCopyText,
@@ -115,6 +115,7 @@ export function createChatOverlays({
   onClearChat,
   onBackToRemote
 }) {
+  const connections = createConnectionsController({ haptic, showToast });
   const ctxDialog = document.getElementById('dropContextDialog');
   const ctxPreview = document.getElementById('dropContextPreview');
   const ctxActions = document.getElementById('dropContextActions');
@@ -292,6 +293,7 @@ export function createChatOverlays({
 
   function syncMenuState() {
     if (deviceBadge) deviceBadge.textContent = getMyDeviceName?.() || 'Телефон';
+    connections.render();
     const nativeState = getNativeBridgeState();
     if (!nativeGroup) return null;
     if (!nativeState) {
@@ -299,10 +301,6 @@ export function createChatOverlays({
       return null;
     }
     nativeGroup.hidden = false;
-    nativeGroup.querySelectorAll('[data-native-mode]').forEach((btn) => {
-      const active = btn.dataset.nativeMode === nativeState.mode;
-      btn.classList.toggle('is-active', active);
-    });
     return nativeState;
   }
 
@@ -331,12 +329,10 @@ export function createChatOverlays({
     if (act === 'device-name') onOpenDeviceDialog?.();
     else if (act === 'clear-chat') onClearChat?.();
 
-    const mode = item.dataset.nativeMode;
-    if (mode && typeof window.LuminaNative?.setMode === 'function') {
-      window.LuminaNative.setMode(mode);
-    }
     const nativeAct = item.dataset.nativeAction;
-    if (nativeAct === 'scan-qr' && typeof window.LuminaNative?.scanPcQr === 'function') {
+    if (nativeAct === 'connections') {
+      connections.open();
+    } else if (nativeAct === 'scan-qr' && typeof window.LuminaNative?.scanPcQr === 'function') {
       window.LuminaNative.scanPcQr();
     } else if (nativeAct === 'setup-pc' && typeof window.LuminaNative?.openPcSetup === 'function') {
       window.LuminaNative.openPcSetup();

@@ -41,7 +41,9 @@
     <EmbeddedResource Include="web\screen-view.js" />
     <EmbeddedResource Include="web\drop.js" />
     <EmbeddedResource Include="web\drop-chat.js" />
+    <EmbeddedResource Include="web\drop-audio.js" />
     <EmbeddedResource Include="web\drop-overlays.js" />
+    <EmbeddedResource Include="web\drop-connections.js" />
     <EmbeddedResource Include="web\icon-192.png" />
     <EmbeddedResource Include="web\icon-512.png" />
     <EmbeddedResource Include="web\apple-touch-icon.png" />

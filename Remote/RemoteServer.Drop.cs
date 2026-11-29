@@ -12,7 +12,7 @@ namespace LuminaControl.Remote;
 public sealed partial class RemoteServer
 {
     private const int DropStreamChunkSize = 1024 * 1024;
-    private const long MaxUploadBytes = 4L * 1024 * 1024 * 1024;
+    private const long MaxUploadBytes = 128L * 1024 * 1024 * 1024;
 
     private async Task TryHandleDropUploadAsync(NetworkStream stream, ParsedHttpRequest req, CancellationToken ct)
     {
@@ -40,10 +40,10 @@ public sealed partial class RemoteServer
 
         string uploadId = Guid.NewGuid().ToString("N")[..8];
         string? headerSender = req.Headers.TryGetValue("x-sender", out string? xs)
-            ? Uri.UnescapeDataString(xs)
+            ? SafeUnescapeHeader(xs)
             : (req.Query.TryGetValue("sender", out string? qs) ? qs : null);
         string? batchId = req.Headers.TryGetValue("x-batch-id", out string? xb)
-            ? Uri.UnescapeDataString(xb)
+            ? SafeUnescapeHeader(xb)
             : (req.Query.TryGetValue("batch", out string? qb) ? qb : null);
 
         string? contentType = req.Headers.TryGetValue("content-type", out string? ctHeader) ? ctHeader : null;
@@ -72,7 +72,7 @@ public sealed partial class RemoteServer
             else
             {
                 string? rawName = req.Headers.TryGetValue("x-filename", out string? xf)
-                    ? Uri.UnescapeDataString(xf)
+                    ? SafeUnescapeHeader(xf)
                     : (req.Query.TryGetValue("filename", out string? qf) ? qf : null);
 
                 (tempPartPath, safeFileName) = _drop.CreateUploadTarget(rawName);
@@ -119,6 +119,22 @@ public sealed partial class RemoteServer
             Logger.Log($"RemoteServer.Drop: invalid upload: {ex.Message}");
             await HttpHelper.WriteJsonAsync(stream, 400, "Bad Request", new { error = ex.Message }, ct).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            Logger.Log("RemoteServer.Drop: upload canceled or timed out");
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"RemoteServer.Drop: upload failed: {ex.Message}");
+            try { await HttpHelper.WriteJsonAsync(stream, 500, "Internal Server Error", new { error = ex.Message }, ct).ConfigureAwait(false); }
+            catch { }
+        }
+    }
+
+    private static string SafeUnescapeHeader(string raw)
+    {
+        try { return Uri.UnescapeDataString(raw); }
+        catch { return raw; }
     }
 
     private async Task<long> SaveRawStreamAsync(

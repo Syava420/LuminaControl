@@ -25,6 +25,8 @@ public sealed class RemoteConfig
     public int Port { get; set; } = 8765;
     public string Token { get; set; } = string.Empty;
     public string ChatToken { get; set; } = string.Empty;
+    public string DeviceId { get; set; } = string.Empty;
+    public string DeviceName { get; set; } = string.Empty;
     public string PreferredAdapterId { get; set; } = string.Empty;
 }
 
@@ -91,6 +93,18 @@ public static class RemoteSettings
                 string.Equals(config.ChatToken, config.Token, StringComparison.Ordinal))
             {
                 config.ChatToken = GenerateToken();
+                dirty = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(config.DeviceId) || config.DeviceId.Length < 12)
+            {
+                config.DeviceId = GenerateToken();
+                dirty = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(config.DeviceName))
+            {
+                config.DeviceName = "Домашний ПК";
                 dirty = true;
             }
 

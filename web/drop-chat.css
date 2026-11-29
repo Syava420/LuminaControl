@@ -679,6 +679,87 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Inline Telegram Audio Player */
+  .chat-audio-bubble {
+    cursor: default;
+    min-inline-size: min(260px, 78vw);
+    padding: 9px 12px 7px;
+  }
+
+  .tg-audio-player {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-inline-size: 0;
+  }
+
+  .tg-audio-play-btn {
+    inline-size: 42px;
+    block-size: 42px;
+    min-block-size: 42px;
+    border: 0;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: #3d88e5;
+    color: #ffffff;
+    cursor: pointer;
+    flex-shrink: 0;
+    touch-action: manipulation;
+    transition: transform 0.12s ease, background 0.15s ease;
+  }
+
+  .chat-row.is-outgoing .tg-audio-play-btn {
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .tg-audio-play-btn:active {
+    transform: scale(0.93);
+  }
+
+  .tg-audio-meta {
+    flex: 1;
+    min-inline-size: 0;
+    display: grid;
+    gap: 4px;
+  }
+
+  .tg-audio-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  input[type="range"].tg-audio-seek {
+    --audio-pct: 0%;
+    --slider-track-size: 4px;
+    --slider-thumb-size: 12px;
+    --slider-track-color: rgba(255, 255, 255, 0.22);
+    --slider-fill-color: #6ab2f2;
+    --slider-thumb-color: #ffffff;
+    --slider-progress: var(--audio-pct, 0%);
+    inline-size: 100%;
+    block-size: 20px;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+  }
+
+  .chat-row.is-outgoing input[type="range"].tg-audio-seek {
+    --slider-fill-color: #ffffff;
+    --slider-track-color: rgba(255, 255, 255, 0.3);
+  }
+
+  input[type="range"].tg-audio-seek::-webkit-slider-thumb {
+    border: 0;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  }
+
+  .tg-audio-sub {
+    margin-top: 0;
+    font-size: 11.5px;
+  }
+
   .chat-progress-track {
     margin-top: 6px;
     inline-size: 100%;
@@ -1074,5 +1155,247 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+
+  /* Connections & Signed Sessions Dialog */
+  .conn-dialog[open] {
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 18px;
+    padding: 0;
+    margin: auto;
+    inline-size: min(94vw, 400px);
+    max-inline-size: calc(100vw - 16px);
+    max-block-size: 86dvh;
+    background: #141a23;
+    color: #f1f5f9;
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72);
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .conn-dialog::backdrop {
+    background: rgba(4, 7, 12, 0.66);
+    backdrop-filter: blur(8px);
+  }
+
+  .conn-sheet {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    min-inline-size: 0;
+  }
+
+  .conn-dialog .dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-inline-size: 0;
+  }
+
+  .conn-dialog .dialog-head h2 {
+    font-size: 16px;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .conn-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .conn-active-banner {
+    display: grid;
+    gap: 2px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(61, 136, 229, 0.14);
+    border: 1px solid rgba(61, 136, 229, 0.35);
+    font-size: 13px;
+    min-inline-size: 0;
+  }
+
+  .conn-active-banner span {
+    font-size: 12px;
+    color: #9bb8db;
+    overflow-wrap: anywhere;
+  }
+
+  .conn-error-banner {
+    padding: 9px 12px;
+    border-radius: 11px;
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.38);
+    color: #fecaca;
+    font-size: 12.5px;
+    line-height: 1.38;
+  }
+
+  .conn-pair-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 11px;
+    background: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.35);
+    color: #dcfce7;
+    font-size: 12.5px;
+  }
+
+  .conn-quick-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    min-inline-size: 0;
+  }
+
+  .conn-quick-actions .btn {
+    min-inline-size: 0;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .conn-section {
+    display: grid;
+    gap: 6px;
+    min-inline-size: 0;
+  }
+
+  .conn-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-inline-size: 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #8b9bb0;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .conn-sec-hint {
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+    flex-shrink: 0;
+  }
+
+  .conn-list {
+    display: grid;
+    gap: 6px;
+    min-inline-size: 0;
+  }
+
+  .conn-empty {
+    padding: 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px dashed rgba(255, 255, 255, 0.1);
+    color: #8b9bb0;
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+
+  .conn-card {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 10px;
+    border-radius: 12px;
+    background: #1b222e;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    min-inline-size: 0;
+  }
+
+  .conn-card.is-clickable {
+    cursor: pointer;
+  }
+
+  .conn-card.is-current {
+    border-color: rgba(61, 136, 229, 0.65);
+    background: #1e2838;
+  }
+
+  .conn-avatar {
+    inline-size: 36px;
+    block-size: 36px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, #3b82f6, #1d4ed8);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .conn-meta {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .conn-name {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .conn-sub {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 2px;
+    font-size: 11.5px;
+    color: #8b9bb0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .conn-dot {
+    inline-size: 7px;
+    block-size: 7px;
+    border-radius: 50%;
+    background: #64748b;
+    flex-shrink: 0;
+  }
+
+  .conn-dot.is-online {
+    background: #22c55e;
+  }
+
+  .conn-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .conn-mini-btn {
+    inline-size: 30px;
+    block-size: 30px;
+    min-block-size: 30px;
+    border-radius: 8px;
+    border: 0;
+    background: rgba(255, 255, 255, 0.06);
+    color: #cbd5e1;
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .conn-mini-btn.is-danger {
+    color: #f87171;
   }
 }

@@ -114,6 +114,7 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
   const overlays = createChatOverlays({
     token,
     haptic,
+    showToast,
     isChatOnlyFn: () => isChatOnly,
     getMyDeviceName: () => myDeviceName,
     onCopyText: copyToPhoneClipboard,
@@ -154,7 +155,8 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
 
   function updateHeader() {
     const nativeState = overlays.getNativeBridgeState();
-    const peerLabel = nativeState?.mode === 'hotspot' ? 'LuminaDrop · Телефон' : 'LuminaDrop';
+    const isLocalHost = nativeState?.mode === 'hotspot' || nativeState?.activeKind === 'local';
+    const peerLabel = isLocalHost ? 'LuminaDrop · Телефон' : (nativeState?.activeName || 'LuminaDrop');
     if (dropPeerName) dropPeerName.textContent = peerLabel;
     if (dropAvatarEl) dropAvatarEl.textContent = 'LD';
     if (!dropChatSub) return;
@@ -255,7 +257,7 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
     xhr.setRequestHeader('X-Filename', encodeURIComponent(job.file.name || 'file.bin'));
     xhr.setRequestHeader('X-Sender', encodeURIComponent(myDeviceName));
     if (job.batchId) xhr.setRequestHeader('X-Batch-Id', job.batchId);
-    xhr.setRequestHeader('Content-Type', job.file.type || 'application/octet-stream');
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
 
     xhr.upload.addEventListener('progress', (ev) => {
       if (!ev.lengthComputable) return;
@@ -290,6 +292,11 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
       } else {
         job.status = 'error';
         job.speedBps = 0;
+        let reason = '';
+        try { reason = JSON.parse(xhr.responseText || '{}')?.error || ''; } catch {}
+        job.errorText = xhr.status === 413
+          ? 'Файл превышает лимит сервера'
+          : (reason ? `Ошибка: ${reason}` : `Ошибка HTTP ${xhr.status}`);
         finishWorker();
         renderNow();
       }
@@ -298,6 +305,7 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
     xhr.addEventListener('error', () => {
       job.status = 'error';
       job.speedBps = 0;
+      job.errorText = 'Сбой сети при отправке';
       finishWorker();
       renderNow();
     });

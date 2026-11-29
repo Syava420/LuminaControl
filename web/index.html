@@ -407,11 +407,12 @@
           </button>
           <div id="dropNativeMenuGroup" hidden>
             <div class="tg-menu-sep"></div>
-            <button type="button" class="tg-menu-item" role="menuitem" data-native-mode="auto">Авторежим (Дома / Улица)</button>
-            <button type="button" class="tg-menu-item" role="menuitem" data-native-mode="pc">Подключаться к ПК</button>
-            <button type="button" class="tg-menu-item" role="menuitem" data-native-mode="hotspot">Раздавать чат по QR</button>
-            <button type="button" class="tg-menu-item" role="menuitem" data-native-action="scan-qr">Сканировать QR ПК</button>
-            <button type="button" class="tg-menu-item" role="menuitem" data-native-action="setup-pc">Ссылка на ПК…</button>
+            <button type="button" class="tg-menu-item" role="menuitem" data-native-action="connections">
+              <span>Подключения и сессии</span>
+              <span id="dropConnCountBadge" class="tg-menu-badge"></span>
+            </button>
+            <button type="button" class="tg-menu-item" role="menuitem" data-native-action="scan-qr">Сканировать QR</button>
+            <button type="button" class="tg-menu-item" role="menuitem" data-native-action="setup-pc">Вставить ссылку…</button>
           </div>
           <div class="tg-menu-sep"></div>
           <button type="button" class="tg-menu-item is-danger" role="menuitem" data-menu-action="clear-chat">Очистить переписку</button>
@@ -563,6 +564,43 @@
         <button id="dropDeviceSaveBtn" type="submit" value="save" class="btn btn-accent">Сохранить</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dropConnectionsDialog" class="conn-dialog" closedby="any" aria-labelledby="dropConnTitle">
+    <div class="dialog-sheet conn-sheet">
+      <div class="dialog-head">
+        <h2 id="dropConnTitle">Подключения и сессии</h2>
+        <div class="conn-head-actions">
+          <button id="dropConnRefreshBtn" type="button" class="btn btn-subtle btn-compact" title="Обновить поиск по Wi-Fi">↻</button>
+          <button id="dropConnCloseBtn" type="button" class="btn btn-subtle btn-compact" aria-label="Закрыть подключения">✕</button>
+        </div>
+      </div>
+
+      <div id="dropConnActiveCard" class="conn-active-banner"></div>
+      <div id="dropConnErrorBanner" class="conn-error-banner" hidden></div>
+      <div id="dropConnPairBanner" class="conn-pair-banner" hidden></div>
+
+      <div class="conn-quick-actions">
+        <button id="dropConnScanQrBtn" type="button" class="btn btn-accent btn-compact">QR-скан</button>
+        <button id="dropConnHostLocalBtn" type="button" class="btn btn-surface btn-compact">Мой QR</button>
+        <button id="dropConnPasteLinkBtn" type="button" class="btn btn-surface btn-compact">Ссылка</button>
+      </div>
+
+      <section class="conn-section">
+        <div class="conn-sec-head">
+          <span>Рядом в Wi-Fi</span>
+          <span id="dropConnScanHint" class="conn-sec-hint"></span>
+        </div>
+        <div id="dropDiscoveredList" class="conn-list"></div>
+      </section>
+
+      <section class="conn-section">
+        <div class="conn-sec-head">
+          <span>Сохранённые сессии</span>
+        </div>
+        <div id="dropSessionsList" class="conn-list"></div>
+      </section>
+    </div>
   </dialog>
 
   <dialog id="confirmDialog" closedby="any" aria-labelledby="confirmTitle">

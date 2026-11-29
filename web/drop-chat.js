@@ -1,4 +1,5 @@
 import { bindBubbleGestures } from './drop-overlays.js';
+import { createAudioPlayerController, isAudioItem } from './drop-audio.js';
 
 function formatBytes(bytes) {
   const num = Number(bytes || 0);
@@ -111,6 +112,10 @@ export function createChatRenderer({
 }) {
   let isNearBottom = true;
   let hasDoneInitialScroll = false;
+  const audioController = createAudioPlayerController({
+    buildStreamUrl: overlays.buildDownloadUrl,
+    formatBytes
+  });
 
   if (chatScrollEl && bottomAnchorEl) {
     chatScrollEl.addEventListener('scroll', () => {
@@ -265,11 +270,12 @@ export function createChatRenderer({
     bubble.appendChild(wrap);
 
     photoBtn.addEventListener('click', (e) => {
-      if (e.detail === 0 && !bubble.dataset.longPressed) overlays.openLightbox(item.id);
+      if (bubble.dataset.longPressed === '1') return;
+      e.stopPropagation();
+      overlays.openLightbox(item.id);
     });
 
     bindBubbleGestures(bubble, {
-      onPrimaryTap: () => overlays.openLightbox(item.id),
       onOpenMenu: () => overlays.openContextMenu(item)
     });
     return bubble;
@@ -302,7 +308,9 @@ export function createChatRenderer({
       img.loading = 'lazy';
       tile.appendChild(img);
       tile.addEventListener('click', (e) => {
-        if (e.detail === 0 && !bubble.dataset.longPressed) overlays.openLightbox(imgItem.id);
+        if (bubble.dataset.longPressed === '1') return;
+        e.stopPropagation();
+        overlays.openLightbox(imgItem.id);
       });
       grid.appendChild(tile);
     });
@@ -312,11 +320,6 @@ export function createChatRenderer({
     bubble.appendChild(wrap);
 
     bindBubbleGestures(bubble, {
-      onPrimaryTap: (e) => {
-        const tile = e?.target?.closest('.chat-album-tile');
-        const id = tile?.dataset.photoId || first.id;
-        overlays.openLightbox(id);
-      },
       onOpenMenu: () => overlays.openContextMenu(first, items)
     });
     return bubble;
@@ -352,8 +355,36 @@ export function createChatRenderer({
     bubble.appendChild(row);
     bubble.appendChild(createTimeMeta(item.createdUnixMs, isOutgoing, 'tg-block-meta'));
 
+    bubble.addEventListener('click', (e) => {
+      if (bubble.dataset.longPressed === '1') return;
+      if (e.target.closest('a, .chat-upload-action, .tg-audio-control')) return;
+      overlays.triggerFileDownload(item);
+    });
+
     bindBubbleGestures(bubble, {
-      onPrimaryTap: () => overlays.triggerFileDownload(item),
+      onOpenMenu: () => overlays.openContextMenu(item)
+    });
+    return bubble;
+  }
+
+  function buildAudioBubble(item, isOutgoing, showAuthor) {
+    const bubble = document.createElement('div');
+    bubble.className = 'chat-bubble chat-file-bubble chat-audio-bubble';
+    if (showAuthor) {
+      const author = buildAuthorLabel(item.sender, isOutgoing);
+      if (author) bubble.appendChild(author);
+    }
+
+    bubble.appendChild(audioController.buildAudioContent(item));
+    bubble.appendChild(createTimeMeta(item.createdUnixMs, isOutgoing, 'tg-block-meta'));
+
+    bubble.addEventListener('click', (e) => {
+      if (bubble.dataset.longPressed === '1') return;
+      if (e.target.closest('a, .tg-audio-control')) return;
+      overlays.openContextMenu(item);
+    });
+
+    bindBubbleGestures(bubble, {
       onOpenMenu: () => overlays.openContextMenu(item)
     });
     return bubble;
@@ -381,7 +412,7 @@ export function createChatRenderer({
     const speedTxt = job.speedBps > 0 ? ` · ${formatSpeed(job.speedBps)}` : '';
     const sub = document.createElement('div');
     sub.className = 'chat-file-size';
-    if (job.status === 'error') sub.textContent = 'Ошибка загрузки';
+    if (job.status === 'error') sub.textContent = job.errorText || 'Ошибка загрузки';
     else if (job.status === 'queued') sub.textContent = `В очереди · ${formatBytes(job.total)}`;
     else sub.textContent = `${pct}% · ${formatBytes(job.loaded)} / ${formatBytes(job.total)}${speedTxt}`;
 
@@ -440,6 +471,7 @@ export function createChatRenderer({
     if (!chatListEl) return;
     const chronological = Array.isArray(items) ? [...items].reverse() : [];
     overlays.setGallery(chronological.filter(isImageItem));
+    audioController.pruneDeleted(chronological);
 
     const groups = groupTimelineEntries(chronological);
     const uploads = (pendingJobs || []).map((job) => ({
@@ -495,9 +527,9 @@ export function createChatRenderer({
       } else if (entry.type === 'album') {
         bubble = buildAlbumBubble(entry.items, isOutgoing, showAuthor);
       } else if (isBinaryItem(entry.item)) {
-        bubble = isImageItem(entry.item)
-          ? buildSinglePhotoBubble(entry.item, isOutgoing, showAuthor)
-          : buildFileBubble(entry.item, isOutgoing, showAuthor);
+        if (isImageItem(entry.item)) bubble = buildSinglePhotoBubble(entry.item, isOutgoing, showAuthor);
+        else if (isAudioItem(entry.item)) bubble = buildAudioBubble(entry.item, isOutgoing, showAuthor);
+        else bubble = buildFileBubble(entry.item, isOutgoing, showAuthor);
       } else {
         bubble = buildTextOrLinkBubble(entry.item, isOutgoing, showAuthor);
       }

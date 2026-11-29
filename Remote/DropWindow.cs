@@ -130,11 +130,10 @@ public sealed class DropWindow : Window
         peerStack.Children.Add(titleMeta);
         titleGrid.Children.Add(peerStack);
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        actions.Children.Add(MakeHeaderBtn("Папка", () => _remote.Drop.OpenDropFolder()));
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
+        actions.Children.Add(MakeCaptionFolderButton(() => _remote.Drop.OpenDropFolder()));
 
-        var moreBtn = MakeHeaderBtn("⋮", () => { });
-        moreBtn.Padding = new Thickness(9, 4, 9, 4);
+        var moreBtn = MakeCaptionDotsButton();
         moreBtn.ToolTip = "Меню чата";
         moreBtn.ContextMenu = BuildMoreContextMenu();
         moreBtn.Click += (_, _) =>
@@ -147,8 +146,10 @@ public sealed class DropWindow : Window
         };
         actions.Children.Add(moreBtn);
 
-        var closeBtn = new Button { Content = "✕", ToolTip = "Свернуть", Height = 43 };
+        var closeBtn = new Button { Content = "✕", ToolTip = "Свернуть" };
         Styles.StyleCloseButton(closeBtn);
+        closeBtn.Height = 43;
+        closeBtn.Width = 44;
         closeBtn.Click += (_, _) => Hide();
         actions.Children.Add(closeBtn);
 
@@ -258,12 +259,101 @@ public sealed class DropWindow : Window
         _contentHost.Children.Add(stack);
     }
 
-    private Button MakeHeaderBtn(string text, Action onClick)
+    private static Button CreateCaptionButton(object content, double width = double.NaN)
     {
-        var btn = new Button { Content = text, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 4, 0) };
-        Styles.StyleActionButton(btn);
-        btn.Padding = new Thickness(8, 4, 8, 4);
+        var btn = new Button
+        {
+            Content = content,
+            Height = 43,
+            Cursor = Cursors.Hand,
+            Background = Brushes.Transparent,
+            Foreground = Styles.BrushTextMuted,
+            BorderThickness = new Thickness(0),
+            Focusable = false
+        };
+        if (!double.IsNaN(width)) btn.Width = width;
+        else btn.Padding = new Thickness(12, 0, 12, 0);
+
+        var template = new ControlTemplate(typeof(Button));
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+        border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.AppendChild(presenter);
+        template.VisualTree = border;
+        btn.Template = template;
+
+        btn.MouseEnter += (_, _) =>
+        {
+            btn.Background = new SolidColorBrush(Color.FromRgb(0x23, 0x2A, 0x36));
+            btn.Foreground = Styles.BrushText;
+        };
+        btn.MouseLeave += (_, _) =>
+        {
+            btn.Background = Brushes.Transparent;
+            btn.Foreground = Styles.BrushTextMuted;
+        };
+        return btn;
+    }
+
+    private static Button MakeCaptionFolderButton(Action onClick)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var icon = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M2,5 C2,3.9 2.9,3 4,3 H8.2 L10,5 H16 C17.1,5 18,5.9 18,7 V14 C18,15.1 17.1,16 16,16 H4 C2.9,16 2,15.1 2,14 Z"),
+            Width = 14,
+            Height = 14,
+            Stretch = Stretch.Uniform,
+            Stroke = Styles.BrushTextMuted,
+            StrokeThickness = 1.6,
+            Fill = Brushes.Transparent,
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var label = new TextBlock
+        {
+            Text = "Папка",
+            FontFamily = Styles.MainFont,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        row.Children.Add(icon);
+        row.Children.Add(label);
+
+        var btn = CreateCaptionButton(row);
+        btn.ToolTip = "Открыть папку LuminaDrop";
+        btn.MouseEnter += (_, _) => icon.Stroke = Styles.BrushText;
+        btn.MouseLeave += (_, _) => icon.Stroke = Styles.BrushTextMuted;
         btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private static Button MakeCaptionDotsButton()
+    {
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        for (int i = 0; i < 3; i++)
+        {
+            stack.Children.Add(new Ellipse
+            {
+                Width = 3.2,
+                Height = 3.2,
+                Fill = Styles.BrushTextMuted,
+                Margin = new Thickness(0, i == 0 ? 0 : 2.5, 0, 0)
+            });
+        }
+        var btn = CreateCaptionButton(stack, width: 40);
+        btn.MouseEnter += (_, _) =>
+        {
+            foreach (Ellipse dot in stack.Children) dot.Fill = Styles.BrushText;
+        };
+        btn.MouseLeave += (_, _) =>
+        {
+            foreach (Ellipse dot in stack.Children) dot.Fill = Styles.BrushTextMuted;
+        };
         return btn;
     }
 
