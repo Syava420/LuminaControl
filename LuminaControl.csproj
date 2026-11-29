@@ -46,6 +46,7 @@
     <EmbeddedResource Include="web\drop-connections.js" />
     <EmbeddedResource Include="web\wendy-bridge.css" />
     <EmbeddedResource Include="web\wendy-bridge.js" />
+    <EmbeddedResource Include="web\wendy-actions.js" />
     <EmbeddedResource Include="web\icon-192.png" />
     <EmbeddedResource Include="web\icon-512.png" />
     <EmbeddedResource Include="web\apple-touch-icon.png" />

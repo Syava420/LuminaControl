@@ -69,6 +69,7 @@ public sealed partial class RemoteServer : IDisposable
             ["/drop-connections.js"] = ("web.drop-connections.js", "application/javascript; charset=utf-8"),
             ["/wendy-bridge.css"] = ("web.wendy-bridge.css", "text/css; charset=utf-8"), // WendyDrop bridge
             ["/wendy-bridge.js"] = ("web.wendy-bridge.js", "application/javascript; charset=utf-8"), // WendyDrop bridge
+            ["/wendy-actions.js"] = ("web.wendy-actions.js", "application/javascript; charset=utf-8"), // WendyDrop bridge
             ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
             ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
             ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png"),
@@ -137,6 +138,7 @@ public sealed partial class RemoteServer : IDisposable
         _rgb.StateChanged += state => BroadcastEvent("rgb", state);
         _drop.DropChanged += state => BroadcastEvent("drop", state);
         _drop.ProgressChanged += progress => BroadcastEvent("drop_progress", progress);
+        WendyBridge.StateChanged += () => BroadcastEvent("wendy_update", new { ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }); // WendyDrop bridge
     }
 
     public void UpdateToken(string token, string? chatToken = null)
@@ -316,6 +318,13 @@ public sealed partial class RemoteServer : IDisposable
                 return;
             }
 
+            if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(req.Path, "/api/wendy/upload", StringComparison.Ordinal)) // WendyDrop bridge
+            {
+                await TryHandleWendyUploadAsync(stream, req, remoteIp, ct).ConfigureAwait(false);
+                return;
+            }
+
             await RouteHttpRequestAsync(stream, req, remoteIp, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
@@ -390,7 +399,7 @@ public sealed partial class RemoteServer : IDisposable
             return;
         }
 
-        if (scope == RemoteAuthScope.ChatOnly && !IsChatAllowedRoute(req.Method, req.Path))
+        if (scope == RemoteAuthScope.ChatOnly && !IsChatAllowedRoute(req.Method, req.Path) && !IsWendyAllowed(scope, req.Path, remoteIp)) // WendyDrop bridge
         {
             await HttpHelper.WriteResponseAsync(stream, 403, "Forbidden", "application/json; charset=utf-8", "{\"error\":\"chat_only_token\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
             return;
@@ -456,6 +465,12 @@ public sealed partial class RemoteServer : IDisposable
         }
 
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            await TryHandleWendyGetAsync(stream, req, ct).ConfigureAwait(false)) // WendyDrop bridge
+        {
+            return;
+        }
+
+        if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
             await TryHandleDropGetAsync(stream, req, scope, ct).ConfigureAwait(false))
         {
             return;
@@ -469,6 +484,9 @@ public sealed partial class RemoteServer : IDisposable
                 await HttpHelper.WriteResponseAsync(stream, 400, "Bad Request", "application/json; charset=utf-8", "{\"error\":\"invalid_json\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
                 return;
             }
+
+            if (await TryHandleWendyPostAsync(stream, req.Path, doc.RootElement, ct).ConfigureAwait(false)) // WendyDrop bridge
+                return;
 
             if (await TryHandlePostRouteAsync(stream, req.Path, doc.RootElement, ct).ConfigureAwait(false))
                 return;
@@ -1142,7 +1160,7 @@ public sealed partial class RemoteServer : IDisposable
     private void BroadcastEvent(string eventType, object data)
     {
         if (_clients.IsEmpty) return;
-        bool allowedForChatOnly = eventType is "drop" or "drop_progress";
+        bool allowedForChatOnly = eventType is "drop" or "drop_progress" or "wendy_update"; // WendyDrop bridge
         var payload = new { type = eventType, data };
         foreach (var kv in _clients)
         {
@@ -1176,6 +1194,7 @@ public sealed partial class RemoteServer : IDisposable
         if (_disposed) return;
         _disposed = true;
         Stop();
+        try { WendyBridge.Dispose(); } catch { } // WendyDrop bridge
         _captureGate.Dispose();
     }
 

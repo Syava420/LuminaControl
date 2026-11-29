@@ -133,6 +133,11 @@ public sealed class DropWindow : Window
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
         actions.Children.Add(MakeCaptionFolderButton(() => _remote.Drop.OpenDropFolder()));
 
+        var wendyBtn = CreateCaptionButton("WendyDrop"); // WendyDrop bridge
+        wendyBtn.ToolTip = "Подключиться к WendyDrop";
+        wendyBtn.Click += (_, _) => _ = _webView?.CoreWebView2?.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('wendy-open-panel'))");
+        actions.Children.Add(wendyBtn);
+
         var moreBtn = MakeCaptionDotsButton();
         moreBtn.ToolTip = "Меню чата";
         moreBtn.ContextMenu = BuildMoreContextMenu();
@@ -379,6 +384,7 @@ public sealed class DropWindow : Window
             return item;
         }
 
+        menu.Items.Add(MakeItem("WendyDrop (к другу)", () => _ = _webView?.CoreWebView2?.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('wendy-open-panel'))"))); // WendyDrop bridge
         menu.Items.Add(MakeItem("QR чат (гостевой)", OpenGuestQrPopup));
         menu.Items.Add(MakeItem("Открыть в браузере", () => BrowserLauncher.OpenWebUi(BuildLocalChatUrl())));
         menu.Items.Add(new Separator());
@@ -459,8 +465,16 @@ public sealed class DropWindow : Window
                     var paths = Clipboard.GetFileDropList().Cast<string>().Where(File.Exists).ToList();
                     if (paths.Count > 0)
                     {
-                        int added = _remote.Drop.AddPcFiles(paths);
-                        _statusText.Text = $"Вставлено файлов: {added}";
+                        if (_remote.Server.IsWendyRoomActive) // WendyDrop bridge
+                        {
+                            _ = _remote.Server.WendyBridge.UploadLocalFilesAsync(paths);
+                            _statusText.Text = $"Отправка в WendyDrop: {paths.Count}";
+                        }
+                        else
+                        {
+                            int added = _remote.Drop.AddPcFiles(paths);
+                            _statusText.Text = $"Вставлено файлов: {added}";
+                        }
                         e.Handled = true;
                     }
                 }
@@ -491,8 +505,17 @@ public sealed class DropWindow : Window
         e.Handled = true;
         if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
         {
-            int count = _remote.Drop.AddPcFiles(files);
-            _statusText.Text = count > 0 ? $"Отправлено файлов: {count}" : "Выберите файлы (папки не поддерживаются)";
+            if (_remote.Server.IsWendyRoomActive) // WendyDrop bridge
+            {
+                var valid = files.Where(File.Exists).ToList();
+                _ = _remote.Server.WendyBridge.UploadLocalFilesAsync(valid);
+                _statusText.Text = valid.Count > 0 ? $"Отправка в WendyDrop: {valid.Count}" : "Выберите файлы";
+            }
+            else
+            {
+                int count = _remote.Drop.AddPcFiles(files);
+                _statusText.Text = count > 0 ? $"Отправлено файлов: {count}" : "Выберите файлы (папки не поддерживаются)";
+            }
         }
     }
 }

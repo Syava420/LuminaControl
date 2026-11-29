@@ -1,27 +1,55 @@
 /*
- * Optional isolated WendyDrop compatibility client UI.
- * Safe no-op in desktop/mobile browsers when window.WendyNative is absent.
+ * Optional isolated WendyDrop compatibility client UI (Android WebView + PC DropWindow).
+ * Safe no-op on external chatOnly browsers without WendyDrop bridge access.
  */
-(function initWendyDropBridge() {
-  const getNative = () => window.WendyNative || null;
-  if (!getNative()) return;
+import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile } from '/wendy-actions.js';
+
+(async function initWendyDropBridge() {
+  const native = window.WendyNative || null;
+  const qs = new URLSearchParams(location.search);
+  const urlToken = qs.get('token') || '';
+  const isPcEmbed = qs.get('embed') === 'pc';
+
+  function authQuery(extra = '') {
+    const t = urlToken ? `token=${encodeURIComponent(urlToken)}` : '';
+    if (t && extra) return `?${t}&${extra}`;
+    if (t) return `?${t}`;
+    return extra ? `?${extra}` : '';
+  }
+
+  async function apiJson(path, body) {
+    const opts = body !== undefined
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : { method: 'GET' };
+    const r = await fetch(`${path}${authQuery()}`, opts);
+    if (!r.ok) return null;
+    return r.json();
+  }
+
+  let pcAvailable = false;
+  let cachedPcState = null;
+  if (!native) {
+    cachedPcState = await apiJson('/api/wendy/state').catch(() => null);
+    pcAvailable = Boolean(cachedPcState?.available);
+    if (!pcAvailable) return;
+  }
 
   const connMount = document.getElementById('wendyConnMount');
   const connDialog = document.getElementById('dropConnectionsDialog');
   const refreshBtn = document.getElementById('dropConnRefreshBtn');
   if (!connMount) return;
 
-  // Sync Lumina device name cleanly once if set
+  const isMobile = Boolean(native);
   const luminaNick = (localStorage.getItem('lumina_device_name') || '').trim();
   if (luminaNick) {
-    try { getNative()?.setNickname?.(luminaNick); } catch {}
+    if (native) { try { native.setNickname?.(luminaNick); } catch {} }
   }
 
   connMount.innerHTML = `
     <section class="conn-section wendy-section" aria-label="WendyDrop рядом">
       <div class="conn-sec-head">
         <span>WendyDrop (отдельно)</span>
-        <button id="wendyConnNickBtn" type="button" class="wendy-head-nick" title="Сменить свой ник">Ник: <strong id="wendyConnNickVal">Телефон</strong> ✎</button>
+        <button id="wendyConnNickBtn" type="button" class="wendy-head-nick" title="Сменить свой ник">Ник: <strong id="wendyConnNickVal">Устройство</strong> ✎</button>
       </div>
       <div id="wendyConnNickBar" class="wendy-nick-bar" hidden>
         <input id="wendyConnNickInput" class="wendy-pin-input" type="text" maxlength="24" placeholder="Твой ник в WendyDrop">
@@ -45,7 +73,7 @@
   roomDialog.id = 'wendyRoomDialog';
   roomDialog.className = 'wendy-room-dialog';
   roomDialog.innerHTML = `
-    <div class="wendy-room-shell">
+    <div id="wendyRoomShell" class="wendy-room-shell">
       <div class="wendy-room-head">
         <div class="wendy-room-peer">
           <div class="conn-avatar">WD</div>
@@ -56,7 +84,7 @@
         </div>
         <div class="wendy-room-actions">
           <button id="wendyRoomNickBtn" type="button" class="wendy-head-nick" title="Твой ник">✎</button>
-          <button id="wendyRoomClearBtn" type="button" class="btn btn-subtle btn-compact" title="Очистить историю этого чата">🗑</button>
+          <button id="wendyRoomClearBtn" type="button" class="btn btn-subtle btn-compact" title="Очистить историю чата">🗑</button>
           <button id="wendyRoomDisconnectBtn" type="button" class="btn btn-danger btn-compact">Выйти</button>
         </div>
       </div>
@@ -69,6 +97,7 @@
       <div id="wendyRoomMessages" class="wendy-room-list"></div>
       <form id="wendyComposeForm" class="wendy-room-compose">
         <button id="wendyAttachBtn" type="button" class="btn btn-surface btn-compact" aria-label="Прикрепить любой файл">📎</button>
+        <input id="wendyPcFileInput" type="file" multiple hidden>
         <input id="wendyTextInput" class="wendy-compose-input" type="text" autocomplete="off" placeholder="Сообщение в WendyDrop..." aria-label="Сообщение в WendyDrop">
         <button type="submit" class="btn btn-accent btn-compact">➤</button>
       </form>
@@ -102,6 +131,7 @@
   const pinInput = $('wendyPinInput');
   const peersList = $('wendyPeersList');
 
+  const roomShell = $('wendyRoomShell');
   const roomTitle = $('wendyRoomTitle');
   const roomSub = $('wendyRoomSub');
   const roomErrBanner = $('wendyRoomErrBanner');
@@ -115,6 +145,7 @@
   const disconnectBtn = $('wendyRoomDisconnectBtn');
   const composeForm = $('wendyComposeForm');
   const attachBtn = $('wendyAttachBtn');
+  const pcFileInput = $('wendyPcFileInput');
   const textInput = $('wendyTextInput');
 
   const viewer = $('wendyViewer');
@@ -125,20 +156,80 @@
 
   let prevStatus = 'idle';
   let viewerTarget = null;
+  let pollTimer = null;
 
-  function readState() {
-    try {
-      const raw = getNative()?.getStateJson?.();
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
+  const adapter = {
+    getState() {
+      if (native) {
+        try { return JSON.parse(native.getStateJson()); } catch { return null; }
+      }
+      return cachedPcState;
+    },
+    async refreshState() {
+      if (native) { renderAll(); return; }
+      const next = await apiJson('/api/wendy/state').catch(() => null);
+      if (next) { cachedPcState = next; renderAll(); }
+    },
+    setNick(val) {
+      if (native) return native.setNickname?.(val);
+      return apiJson('/api/wendy/nick', { nick: val }).then(() => adapter.refreshState());
+    },
+    startDiscovery() {
+      if (native) native.startDiscovery?.();
+      else apiJson('/api/wendy/discover', {}).then(() => adapter.refreshState());
+    },
+    stopDiscovery() { native?.stopDiscovery?.(); },
+    connectPeer(p) {
+      if (native) native.connectPeer?.(p.ip, Number(p.port || 8080), p.pin || '', p.name || '');
+      else apiJson('/api/wendy/connect', { ip: p.ip, port: Number(p.port || 8080), pin: p.pin || '', name: p.name || '' }).then(() => adapter.refreshState());
+    },
+    connectByPin(pin) {
+      if (native) native.connectByPin?.(pin);
+      else apiJson('/api/wendy/connect', { pin }).then(() => adapter.refreshState());
+    },
+    disconnect() {
+      if (native) native.disconnect?.();
+      else apiJson('/api/wendy/disconnect', {}).then(() => adapter.refreshState());
+    },
+    clearHistory() {
+      if (native) native.clearHistory?.();
+      else apiJson('/api/wendy/clear', {}).then(() => adapter.refreshState());
+    },
+    deleteMessage(id) {
+      if (native) native.deleteMessage?.(id);
+      else apiJson('/api/wendy/delete', { id }).then(() => adapter.refreshState());
+    },
+    async sendText(text) {
+      if (native) return Boolean(native.sendText?.(text));
+      const res = await apiJson('/api/wendy/text', { text });
+      await adapter.refreshState();
+      return Boolean(res?.ok);
+    },
+    pickAndSendFiles() {
+      if (native) { native.pickAndSendFiles?.(); return; }
+      pcFileInput?.click();
+    },
+    downloadFile(id, url, filename, force = false) {
+      if (native) native.downloadFile?.(id || '', url || '', filename || '', Boolean(force));
+      else apiJson('/api/wendy/download', { id: id || '', url: url || '', filename: filename || '', force: Boolean(force) }).then(() => adapter.refreshState());
+    },
+    resolveImgUrl(rawUrl) {
+      if (native || !rawUrl || rawUrl.startsWith('/')) return rawUrl;
+      return `/api/wendy/proxy-file${authQuery(`url=${encodeURIComponent(rawUrl)}`)}`;
     }
+  };
+
+  function copyValue(text) {
+    try { navigator.clipboard?.writeText(String(text || '')); } catch {}
   }
 
-  function isImageFile(name, mime) {
-    if (String(mime || '').toLowerCase().startsWith('image/')) return true;
-    return /\.(jpe?g|png|gif|webp|bmp|heic|avif)$/i.test(String(name || ''));
-  }
+  const ctxMenu = attachMessageContextMenu(roomShell, {
+    allowApkInstall: isMobile,
+    onPrimaryFileAction: (m) => adapter.downloadFile(m.id, m.url, m.filename, false),
+    onRedownload: (m) => adapter.downloadFile(m.id, m.url, m.filename, true),
+    onCopyText: copyValue,
+    onDelete: (m) => adapter.deleteMessage(m.id)
+  });
 
   function formatBytes(n) {
     const num = Number(n || 0);
@@ -154,26 +245,31 @@
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
-  function openViewer(url, filename) {
-    viewerTarget = { url, filename };
-    if (viewerTitle) viewerTitle.textContent = filename || 'Фото';
-    if (viewerImg) viewerImg.src = url;
+  function openViewer(msg) {
+    viewerTarget = msg;
+    if (viewerTitle) viewerTitle.textContent = msg.filename || 'Фото';
+    if (viewerImg) viewerImg.src = adapter.resolveImgUrl(msg.url);
     if (viewer) viewer.hidden = false;
+  }
+
+  function wireLongPress(el, msg) {
+    let timer = null;
+    const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) return;
+      timer = setTimeout(() => { timer = null; ctxMenu.open(msg); }, 460);
+    });
+    el.addEventListener('pointerup', cancel);
+    el.addEventListener('pointermove', cancel);
+    el.addEventListener('pointercancel', cancel);
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); ctxMenu.open(msg); });
   }
 
   function renderConnections(state) {
     const peers = Array.isArray(state.peers) ? state.peers : [];
     const active = state.status === 'connected' || state.status === 'connecting' || state.status === 'reconnecting';
-    if (nickVal) nickVal.textContent = state.localName || 'Телефон';
-
-    if (errBox) {
-      if (state.error && !roomDialog.open) {
-        errBox.hidden = false;
-        errBox.textContent = state.error;
-      } else {
-        errBox.hidden = true;
-      }
-    }
+    if (nickVal) nickVal.textContent = state.localName || 'Устройство';
+    if (errBox) { errBox.hidden = !(state.error && !roomDialog.open); if (!errBox.hidden) errBox.textContent = state.error; }
     if (reopenBtn) {
       reopenBtn.hidden = !active;
       if (reopenLabel) reopenLabel.textContent = `Открыть чат: ${state.targetName || 'WendyDrop'}`;
@@ -182,7 +278,9 @@
     if (!peers.length) {
       const empty = document.createElement('div');
       empty.className = 'conn-empty';
-      empty.textContent = 'Устройств WendyDrop рядом не видно — введи 5-значный PIN или отсканируй QR.';
+      empty.textContent = isMobile
+        ? 'Устройств WendyDrop рядом не видно — введи 5-значный PIN или отсканируй QR.'
+        : 'Устройств WendyDrop рядом не видно — введи 5-значный PIN.';
       peersList.replaceChildren(empty);
       return;
     }
@@ -211,9 +309,7 @@
       btn.type = 'button';
       btn.className = 'btn btn-accent btn-compact';
       btn.textContent = 'Открыть';
-      btn.addEventListener('click', () => {
-        getNative()?.connectPeer?.(p.ip, Number(p.port || 8080), p.pin || '', p.name || '');
-      });
+      btn.addEventListener('click', () => adapter.connectPeer(p));
       card.append(av, meta, btn);
       return card;
     }));
@@ -236,12 +332,8 @@
       }
     }
     if (roomErrBanner) {
-      if (state.status === 'error' && state.error) {
-        roomErrBanner.hidden = false;
-        roomErrBanner.textContent = state.error;
-      } else {
-        roomErrBanner.hidden = true;
-      }
+      roomErrBanner.hidden = !(state.status === 'error' && state.error);
+      if (!roomErrBanner.hidden) roomErrBanner.textContent = state.error;
     }
 
     if (!roomMsgs) return;
@@ -260,11 +352,21 @@
     roomMsgs.replaceChildren(...list.map((m) => {
       const item = document.createElement('div');
       item.className = `wendy-msg${m.isMine ? ' is-mine' : ''}`;
+      wireLongPress(item, m);
 
+      const top = document.createElement('div');
+      top.className = 'wendy-msg-top';
       const sender = document.createElement('div');
       sender.className = 'wendy-msg-sender';
       sender.textContent = m.sender || (m.isMine ? (state.localName || 'Я') : 'Собеседник');
-      item.appendChild(sender);
+      const dots = document.createElement('button');
+      dots.type = 'button';
+      dots.className = 'wendy-msg-dots';
+      dots.textContent = '⋯';
+      dots.setAttribute('aria-label', 'Действия');
+      dots.addEventListener('click', (e) => { e.stopPropagation(); ctxMenu.open(m); });
+      top.append(sender, dots);
+      item.appendChild(top);
 
       if (m.type === 'file') {
         const box = document.createElement('div');
@@ -275,8 +377,8 @@
           img.className = 'wendy-msg-thumb';
           img.loading = 'lazy';
           img.alt = m.filename || 'Фото';
-          img.src = m.url;
-          img.addEventListener('click', () => openViewer(m.url, m.filename || 'Фото'));
+          img.src = adapter.resolveImgUrl(m.url);
+          img.addEventListener('click', () => openViewer(m));
           box.appendChild(img);
         }
 
@@ -288,20 +390,28 @@
         const meta = document.createElement('div');
         meta.className = 'wendy-msg-meta';
         const info = document.createElement('span');
-        const st = m.status === 'uploading' ? 'отправка…' : (m.status === 'error' ? 'ошибка' : formatBytes(m.size));
-        info.textContent = [st, formatTime(m.timestamp)].filter(Boolean).join(' · ');
+        const sizeTxt = formatBytes(m.size);
+        const dlLabel = m.downloaded ? 'скачано' : '';
+        if (m.downloaded) info.className = 'wendy-downloaded-pill';
+        info.textContent = [sizeTxt, dlLabel, formatTime(m.timestamp)].filter(Boolean).join(' · ');
         meta.appendChild(info);
 
-        if (m.url) {
-          const dl = document.createElement('button');
-          dl.type = 'button';
-          dl.className = 'btn btn-surface btn-compact';
-          dl.textContent = isImageFile(m.filename, m.mimeType) ? 'Открыть' : 'Скачать';
-          dl.addEventListener('click', () => {
-            if (isImageFile(m.filename, m.mimeType)) openViewer(m.url, m.filename || 'Фото');
-            else getNative()?.downloadFile?.(m.url, m.filename || 'file');
+        if (m.status === 'downloading' || m.status === 'uploading') {
+          meta.appendChild(createProgressRingEl(m.progress, m.status === 'uploading' ? '↑' : '↓'));
+        } else if (m.downloaded || m.url) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `btn btn-compact ${m.downloaded ? 'btn-accent' : 'btn-surface'}`;
+          if (m.downloaded) {
+            btn.textContent = isApkFile(m.filename) && isMobile ? 'Установить' : 'Открыть';
+          } else {
+            btn.textContent = isImageFile(m.filename, m.mimeType) ? 'Смотреть' : 'Скачать';
+          }
+          btn.addEventListener('click', () => {
+            if (!m.downloaded && isImageFile(m.filename, m.mimeType)) openViewer(m);
+            else adapter.downloadFile(m.id, m.url, m.filename, false);
           });
-          meta.appendChild(dl);
+          meta.appendChild(btn);
         }
         box.appendChild(meta);
         item.appendChild(box);
@@ -309,12 +419,10 @@
         const txt = document.createElement('div');
         txt.className = 'wendy-msg-text';
         txt.textContent = m.text || '';
-
         const meta = document.createElement('div');
         meta.className = 'wendy-msg-meta';
         meta.style.justifyContent = 'flex-end';
-        const st = m.status === 'sending' ? 'отправка… · ' : '';
-        meta.textContent = `${st}${formatTime(m.timestamp)}`;
+        meta.textContent = `${m.status === 'sending' ? 'отправка… · ' : ''}${formatTime(m.timestamp)}`;
         item.append(txt, meta);
       }
       return item;
@@ -323,7 +431,7 @@
   }
 
   function renderAll() {
-    const state = readState();
+    const state = adapter.getState();
     if (!state || !state.available) return;
     renderConnections(state);
     renderRoom(state);
@@ -336,16 +444,27 @@
     prevStatus = state.status;
   }
 
+  function syncPolling() {
+    if (native) return;
+    const needed = Boolean(connDialog?.open || roomDialog.open);
+    if (needed && !pollTimer) {
+      pollTimer = setInterval(() => adapter.refreshState(), 900);
+    } else if (!needed && pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
   function saveNickValue(raw) {
     const clean = String(raw || '').trim().slice(0, 24);
     if (!clean) return;
-    getNative()?.setNickname?.(clean);
+    adapter.setNick(clean);
     try { localStorage.setItem('lumina_device_name', clean); } catch {}
-    renderAll();
+    if (native) renderAll();
   }
 
   connNickBtn?.addEventListener('click', () => {
-    const st = readState();
+    const st = adapter.getState();
     if (connNickInput) connNickInput.value = st?.localName || '';
     if (connNickBar) connNickBar.hidden = !connNickBar.hidden;
     connNickInput?.focus();
@@ -354,7 +473,7 @@
   connNickCancel?.addEventListener('click', () => { if (connNickBar) connNickBar.hidden = true; });
 
   roomNickBtn?.addEventListener('click', () => {
-    const st = readState();
+    const st = adapter.getState();
     if (roomNickInput) roomNickInput.value = st?.localName || '';
     if (roomNickBar) roomNickBar.hidden = !roomNickBar.hidden;
     roomNickInput?.focus();
@@ -366,52 +485,76 @@
     e.preventDefault();
     const pin = (pinInput?.value || '').trim();
     if (!/^\d{5}$/.test(pin)) { pinInput?.focus(); return; }
-    getNative()?.connectByPin?.(pin);
+    adapter.connectByPin(pin);
   });
 
   reopenBtn?.addEventListener('click', () => {
     if (connDialog?.open) connDialog.close();
     if (!roomDialog.open) roomDialog.showModal();
     renderAll();
+    syncPolling();
   });
 
-  roomClearBtn?.addEventListener('click', () => getNative()?.clearHistory?.());
+  roomClearBtn?.addEventListener('click', () => adapter.clearHistory());
   disconnectBtn?.addEventListener('click', () => {
-    getNative()?.disconnect?.();
+    adapter.disconnect();
     if (roomDialog.open) roomDialog.close();
+    syncPolling();
   });
 
-  composeForm?.addEventListener('submit', (e) => {
+  composeForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = (textInput?.value || '').trim();
     if (!msg) return;
-    if (getNative()?.sendText?.(msg)) textInput.value = '';
+    if (await adapter.sendText(msg)) textInput.value = '';
   });
 
-  attachBtn?.addEventListener('click', () => getNative()?.pickAndSendFiles?.());
+  attachBtn?.addEventListener('click', () => adapter.pickAndSendFiles());
+  pcFileInput?.addEventListener('change', async () => {
+    const files = Array.from(pcFileInput.files || []);
+    pcFileInput.value = '';
+    for (const file of files) {
+      const fd = new FormData();
+      fd.append('file', file, file.name);
+      await fetch(`/api/wendy/upload${authQuery()}`, { method: 'POST', body: fd }).catch(() => {});
+      await adapter.refreshState();
+    }
+  });
+
   viewerClose?.addEventListener('click', () => { if (viewer) viewer.hidden = true; });
   viewerSave?.addEventListener('click', () => {
-    if (viewerTarget?.url) getNative()?.downloadFile?.(viewerTarget.url, viewerTarget.filename || 'photo.jpg');
+    if (viewerTarget?.url) adapter.downloadFile(viewerTarget.id, viewerTarget.url, viewerTarget.filename, true);
   });
 
   roomDialog.addEventListener('cancel', (e) => {
     e.preventDefault();
+    if (ctxMenu.isOpen()) { ctxMenu.close(); return; }
     if (viewer && !viewer.hidden) { viewer.hidden = true; return; }
     if (roomDialog.open) roomDialog.close();
+    syncPolling();
   });
+
+  roomDialog.addEventListener('close', syncPolling);
 
   if (connDialog) {
     new MutationObserver(() => {
       if (connDialog.open) {
-        getNative()?.startDiscovery?.();
+        adapter.startDiscovery();
         renderAll();
       } else {
-        getNative()?.stopDiscovery?.();
+        adapter.stopDiscovery();
       }
+      syncPolling();
     }).observe(connDialog, { attributes: true, attributeFilter: ['open'] });
   }
 
-  refreshBtn?.addEventListener('click', () => getNative()?.startDiscovery?.());
+  window.addEventListener('wendy-open-panel', () => {
+    window.dispatchEvent(new CustomEvent('lumina-open-connections', { detail: { tab: 'connect' } }));
+  });
+  refreshBtn?.addEventListener('click', () => adapter.startDiscovery());
   window.addEventListener('wendy-native-update', renderAll);
+  if (isPcEmbed && cachedPcState?.status && cachedPcState.status !== 'idle') {
+    roomDialog.showModal();
+  }
   renderAll();
 })();

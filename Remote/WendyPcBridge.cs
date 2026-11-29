@@ -1,0 +1,981 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace LuminaControl.Remote;
+
+/// <summary>
+/// Isolated PC client bridge for WendyDrop compatibility (UDP 45678, WS /ws, /upload, /files).
+/// Uninstall: remove Remote/WendyPcBridge.cs, Remote/RemoteServer.Wendy.cs and // WendyDrop bridge lines.
+/// </summary>
+public sealed class WendyPcBridge : IDisposable
+{
+    public const int UdpPort = 45678;
+    private const string DiscoverPayload = "WENDYDROP_DISCOVER";
+
+    public sealed class WendyMsg
+    {
+        public string id { get; set; } = "";
+        public string sender { get; set; } = "";
+        public string type { get; set; } = "text";
+        public string text { get; set; } = "";
+        public string filename { get; set; } = "";
+        public long size { get; set; }
+        public string url { get; set; } = "";
+        public string mimeType { get; set; } = "";
+        public long timestamp { get; set; }
+        public bool isMine { get; set; }
+        public string status { get; set; } = "done"; // done | sending | uploading | downloading | error
+        public int progress { get; set; } = 100;
+        public bool downloaded { get; set; }
+        public string localPath { get; set; } = "";
+    }
+
+    public sealed record WendyPeerDto(string ip, int port, string pin, string name, string deviceType, long lastSeenMs);
+
+    private readonly string _storageDir;
+    private readonly string _downloadsDir;
+    private readonly string _nickFile;
+    private readonly object _sync = new();
+    private readonly ConcurrentDictionary<string, WendyPeerDto> _peers = new();
+    private readonly List<WendyMsg> _messages = new();
+    private readonly List<WendyMsg> _pendingTexts = new();
+    private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    private UdpClient? _udpClient;
+    private CancellationTokenSource? _udpCts;
+    private long _discoveryExpiresTickMs;
+
+    private ClientWebSocket? _ws;
+    private CancellationTokenSource? _wsCts;
+    private string _targetIp = "";
+    private int _targetPort;
+    private string _targetPin = "";
+    private string _targetName = "";
+    private string _roomKey = "";
+    private bool _manualDisconnect = true;
+    private int _reconnectAttempt;
+    private string _status = "idle"; // idle | connecting | connected | reconnecting | error
+    private string _error = "";
+    private int _onlineCount = 1;
+    private string _nickname;
+    private bool _disposed;
+
+    public event Action? StateChanged;
+
+    public bool IsRoomActive => !string.IsNullOrEmpty(_targetIp) && _status is "connecting" or "connected" or "reconnecting";
+
+    public WendyPcBridge()
+    {
+        string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LuminaControl", "wendydrop");
+        Directory.CreateDirectory(appData);
+        _storageDir = appData;
+        _nickFile = Path.Combine(appData, "nick.txt");
+
+        string userDownloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "LuminaDrop");
+        Directory.CreateDirectory(userDownloads);
+        _downloadsDir = userDownloads;
+
+        _nickname = File.Exists(_nickFile) ? File.ReadAllText(_nickFile, Encoding.UTF8).Trim() : "";
+        if (string.IsNullOrWhiteSpace(_nickname)) _nickname = Environment.MachineName;
+    }
+
+    public string GetNickname() => _nickname;
+
+    public string SetNickname(string raw)
+    {
+        string clean = (raw ?? "").Trim();
+        if (clean.Length > 24) clean = clean[..24];
+        if (string.IsNullOrEmpty(clean)) return _nickname;
+        _nickname = clean;
+        try { File.WriteAllText(_nickFile, clean, Encoding.UTF8); } catch { }
+        if (_status == "connected")
+        {
+            _ = SendWsJsonAsync(new { type = "hello", deviceName = clean, deviceType = "windows" });
+        }
+        NotifyChanged();
+        return _nickname;
+    }
+
+    public void TouchDiscovery()
+    {
+        _discoveryExpiresTickMs = Environment.TickCount64 + 14_000;
+        if (_udpCts == null)
+        {
+            StartUdpScanner();
+        }
+        else
+        {
+            _ = SendUdpProbeAsync();
+        }
+    }
+
+    public void StopDiscovery()
+    {
+        try { _udpCts?.Cancel(); } catch { }
+        try { _udpClient?.Dispose(); } catch { }
+        _udpCts = null;
+        _udpClient = null;
+    }
+
+    public object GetStateObject()
+    {
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        PruneExpiredPeers(now);
+        var peerList = _peers.Values.OrderBy(p => p.name, StringComparer.OrdinalIgnoreCase).ToList();
+        List<WendyMsg> msgCopy;
+        lock (_sync)
+        {
+            RefreshDownloadedFlagsLocked();
+            msgCopy = _messages.Select(CloneMsg).ToList();
+        }
+        return new
+        {
+            available = true,
+            host = "pc",
+            status = _status,
+            error = _error,
+            localName = _nickname,
+            onlineCount = _onlineCount,
+            targetName = _targetName,
+            targetIp = _targetIp,
+            targetPort = _targetPort,
+            targetPin = _targetPin,
+            peers = peerList,
+            messages = msgCopy
+        };
+    }
+
+    public void ConnectByTarget(string ip, int port, string pin, string name)
+    {
+        string cleanIp = (ip ?? "").Trim();
+        if (string.IsNullOrEmpty(cleanIp)) return;
+        int safePort = port is > 0 and <= 65535 ? port : 8080;
+        string cleanName = string.IsNullOrWhiteSpace(name) ? $"WendyDrop ({cleanIp})" : name.Trim();
+
+        CloseWsOnly();
+        _manualDisconnect = false;
+        _reconnectAttempt = 0;
+        _targetIp = cleanIp;
+        _targetPort = safePort;
+        _targetPin = (pin ?? "").Trim();
+        _targetName = cleanName;
+        _roomKey = Regex.Replace(cleanIp, @"[^0-9.]", "_");
+        _error = "";
+        _status = "connecting";
+        _onlineCount = 1;
+
+        lock (_sync)
+        {
+            _pendingTexts.Clear();
+            _messages.Clear();
+            _messages.AddRange(LoadHistory(_roomKey));
+            RefreshDownloadedFlagsLocked();
+        }
+
+        NotifyChanged();
+        _ = ConnectWsLoopAsync();
+    }
+
+    public async Task ConnectByPinAsync(string pin)
+    {
+        string clean = (pin ?? "").Trim();
+        if (!Regex.IsMatch(clean, @"^\d{5}$"))
+        {
+            _error = "Введи ровно 5 цифр PIN-кода";
+            NotifyChanged();
+            return;
+        }
+        _status = "connecting";
+        _error = "";
+        NotifyChanged();
+        TouchDiscovery();
+
+        WendyPeerDto? match = _peers.Values.FirstOrDefault(p => p.pin == clean);
+        for (int i = 0; i < 10 && match == null; i++)
+        {
+            await Task.Delay(120).ConfigureAwait(false);
+            match = _peers.Values.FirstOrDefault(p => p.pin == clean);
+        }
+        if (match == null)
+        {
+            _status = "error";
+            _error = $"Комната WendyDrop с PIN {clean} не найдена в Wi-Fi";
+            NotifyChanged();
+            return;
+        }
+        ConnectByTarget(match.ip, match.port, clean, match.name);
+    }
+
+    public void Disconnect()
+    {
+        _manualDisconnect = true;
+        _reconnectAttempt = 0;
+        lock (_sync) { _pendingTexts.Clear(); PersistLocked(); }
+        CloseWsOnly();
+        _targetIp = "";
+        _targetPort = 0;
+        _targetPin = "";
+        _targetName = "";
+        _status = "idle";
+        _error = "";
+        _onlineCount = 1;
+        NotifyChanged();
+    }
+
+    public bool SendText(string text)
+    {
+        string clean = (text ?? "").Trim();
+        if (string.IsNullOrEmpty(clean) || string.IsNullOrEmpty(_targetIp)) return false;
+
+        var msg = new WendyMsg
+        {
+            id = Guid.NewGuid().ToString(),
+            sender = _nickname,
+            type = "text",
+            text = clean,
+            mimeType = "text/plain",
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            isMine = true,
+            status = _status == "connected" ? "done" : "sending",
+            progress = 100
+        };
+        UpsertAndSave(msg);
+
+        if (_status == "connected" && _ws?.State == WebSocketState.Open)
+        {
+            _ = SendWsJsonAsync(new { type = "text", id = msg.id, sender = _nickname, text = clean, timestamp = msg.timestamp });
+            NotifyChanged();
+            return true;
+        }
+
+        lock (_sync) { _pendingTexts.Add(msg); }
+        if (!_manualDisconnect && _status != "connecting")
+        {
+            _status = "reconnecting";
+            _error = "";
+            NotifyChanged();
+            _ = ConnectWsLoopAsync();
+        }
+        else
+        {
+            NotifyChanged();
+        }
+        return true;
+    }
+
+    public void DeleteMessage(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        lock (_sync)
+        {
+            int removed = _messages.RemoveAll(m => m.id == id);
+            if (removed > 0) PersistLocked();
+        }
+        NotifyChanged();
+    }
+
+    public void ClearHistory()
+    {
+        if (string.IsNullOrEmpty(_roomKey)) return;
+        lock (_sync)
+        {
+            _messages.Clear();
+            string path = HistoryFilePath(_roomKey);
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
+        NotifyChanged();
+    }
+
+    public async Task UploadLocalFilesAsync(IEnumerable<string> paths)
+    {
+        if (string.IsNullOrEmpty(_targetIp)) return;
+        foreach (string p in paths)
+        {
+            if (!File.Exists(p)) continue;
+            string name = SanitizeFileName(Path.GetFileName(p));
+            long size = new FileInfo(p).Length;
+            await using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, useAsync: true);
+            await UploadStreamInternalAsync(fs, name, size, p).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> UploadStreamInternalAsync(Stream source, string rawFileName, long sizeBytes, string localSourcePath = "")
+    {
+        if (string.IsNullOrEmpty(_targetIp)) return (false, "not_connected");
+        string safeName = SanitizeFileName(rawFileName);
+        string id = Guid.NewGuid().ToString();
+        string baseUrl = $"http://{_targetIp}:{_targetPort}";
+
+        var msg = new WendyMsg
+        {
+            id = id,
+            sender = _nickname,
+            type = "file",
+            filename = safeName,
+            size = Math.Max(0, sizeBytes),
+            mimeType = GuessMime(safeName),
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            isMine = true,
+            status = "uploading",
+            progress = 0,
+            downloaded = !string.IsNullOrEmpty(localSourcePath) && File.Exists(localSourcePath),
+            localPath = localSourcePath
+        };
+        UpsertAndSave(msg);
+        NotifyChanged();
+
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(id), "id");
+            form.Add(new StringContent(_nickname), "sender");
+            form.Add(new StringContent(safeName), "filename");
+
+            var progressStream = new ProgressReadStream(source, sizeBytes, pct =>
+            {
+                if (msg.progress != pct)
+                {
+                    msg.progress = pct;
+                    NotifyChanged();
+                }
+            });
+            var streamContent = new StreamContent(progressStream, 65536);
+            streamContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            form.Add(streamContent, "file", safeName);
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/upload?filename={Uri.EscapeDataString(safeName)}");
+            req.Headers.Add("X-Filename", Uri.EscapeDataString(safeName));
+            req.Headers.Add("X-Sender", Uri.EscapeDataString(_nickname));
+            req.Headers.Add("X-Message-Id", id);
+            req.Content = form;
+
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}");
+
+            string finalUrl = $"{baseUrl}/files/{Uri.EscapeDataString(safeName)}";
+            long finalSize = Math.Max(0, sizeBytes);
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(u.GetString()))
+                    finalUrl = u.GetString()!;
+                if (doc.RootElement.TryGetProperty("filename", out var fn) && fn.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(fn.GetString()))
+                    safeName = fn.GetString()!;
+                if (doc.RootElement.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long sv) && sv > 0)
+                    finalSize = sv;
+            }
+            catch { }
+
+            msg.filename = safeName;
+            msg.size = finalSize;
+            msg.url = finalUrl;
+            msg.status = "done";
+            msg.progress = 100;
+            UpsertAndSave(msg);
+            NotifyChanged();
+            return (true, null);
+        }
+        catch (Exception ex)
+        {
+            msg.status = "error";
+            _error = $"Не удалось отправить {safeName}: {ex.Message}";
+            UpsertAndSave(msg);
+            NotifyChanged();
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task DownloadOrOpenAsync(string msgId, string fileUrl, string filename, bool forceDownload)
+    {
+        WendyMsg? existing;
+        lock (_sync)
+        {
+            existing = _messages.FirstOrDefault(m => m.id == msgId);
+            if (!forceDownload && existing != null && !string.IsNullOrEmpty(existing.localPath) && File.Exists(existing.localPath))
+            {
+                OpenWithShell(existing.localPath);
+                return;
+            }
+        }
+
+        string safeName = SanitizeFileName(string.IsNullOrWhiteSpace(filename) ? "file" : filename);
+        if (string.IsNullOrWhiteSpace(fileUrl)) return;
+
+        if (existing != null)
+        {
+            existing.status = "downloading";
+            existing.progress = 0;
+            NotifyChanged();
+        }
+
+        try
+        {
+            using var resp = await _http.GetAsync(fileUrl, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            long total = resp.Content.Headers.ContentLength ?? (existing?.size ?? 0);
+            string dst = UniqueFilePath(_downloadsDir, safeName);
+
+            await using var remoteStream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            await using (var fs = new FileStream(dst, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                byte[] buf = new byte[65536];
+                long done = 0;
+                long lastEmit = 0;
+                int read;
+                while ((read = await remoteStream.ReadAsync(buf).ConfigureAwait(false)) > 0)
+                {
+                    await fs.WriteAsync(buf.AsMemory(0, read)).ConfigureAwait(false);
+                    done += read;
+                    long tick = Environment.TickCount64;
+                    if (existing != null && total > 0 && tick - lastEmit >= 100)
+                    {
+                        lastEmit = tick;
+                        existing.progress = (int)Math.Clamp(done * 100L / total, 1, 99);
+                        NotifyChanged();
+                    }
+                }
+            }
+
+            if (existing != null)
+            {
+                existing.status = "done";
+                existing.progress = 100;
+                existing.downloaded = true;
+                existing.localPath = dst;
+                UpsertAndSave(existing);
+            }
+            NotifyChanged();
+            OpenWithShell(dst);
+        }
+        catch (Exception ex)
+        {
+            if (existing != null)
+            {
+                existing.status = "error";
+                UpsertAndSave(existing);
+            }
+            _error = $"Не удалось скачать {safeName}: {ex.Message}";
+            NotifyChanged();
+        }
+    }
+
+    public async Task<(bool Ok, byte[] Bytes, string ContentType)> ProxyRemoteFileAsync(string url)
+    {
+        if (string.IsNullOrEmpty(_targetIp) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return (false, [], "");
+        if (!string.Equals(uri.Host, _targetIp, StringComparison.OrdinalIgnoreCase)) return (false, [], "");
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var resp = await _http.GetAsync(uri, cts.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return (false, [], "");
+            if (resp.Content.Headers.ContentLength > 25 * 1024 * 1024) return (false, [], "");
+            byte[] bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
+            string ext = Path.GetExtension(uri.AbsolutePath);
+            return (true, bytes, GuessMime($"x{ext}"));
+        }
+        catch
+        {
+            return (false, [], "");
+        }
+    }
+
+    private void StartUdpScanner()
+    {
+        _udpCts = new CancellationTokenSource();
+        var ct = _udpCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                try
+                {
+                    _udpClient = new UdpClient(AddressFamily.InterNetwork);
+                    _udpClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                    _udpClient.EnableBroadcast = true;
+                    _udpClient.Client.Bind(new IPEndPoint(IPAddress.Any, UdpPort));
+                }
+                catch
+                {
+                    _udpClient = new UdpClient(0) { EnableBroadcast = true };
+                }
+
+                long lastProbe = 0;
+                while (!ct.IsCancellationRequested && Environment.TickCount64 < _discoveryExpiresTickMs)
+                {
+                    long nowTick = Environment.TickCount64;
+                    if (nowTick - lastProbe >= 1500)
+                    {
+                        lastProbe = nowTick;
+                        await SendUdpProbeAsync().ConfigureAwait(false);
+                        if (PruneExpiredPeers(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())) NotifyChanged();
+                    }
+
+                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeoutCts.CancelAfter(700);
+                    try
+                    {
+                        var res = await _udpClient.ReceiveAsync(timeoutCts.Token).ConfigureAwait(false);
+                        string raw = Encoding.UTF8.GetString(res.Buffer).Trim();
+                        if (raw.StartsWith("{")) ParseUdpBeacon(raw, res.RemoteEndPoint.Address.ToString());
+                    }
+                    catch (OperationCanceledException) { }
+                    catch { }
+                }
+            }
+            catch { }
+            finally
+            {
+                StopDiscovery();
+            }
+        }, ct);
+    }
+
+    private async Task SendUdpProbeAsync()
+    {
+        var udp = _udpClient;
+        if (udp == null) return;
+        byte[] probe = Encoding.UTF8.GetBytes(DiscoverPayload);
+        foreach (var addr in GetBroadcastTargets())
+        {
+            try { await udp.SendAsync(probe, new IPEndPoint(addr, UdpPort)).ConfigureAwait(false); } catch { }
+        }
+    }
+
+    private void ParseUdpBeacon(string rawJson, string fallbackIp)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            var root = doc.RootElement;
+            string app = root.TryGetProperty("app", out var a) ? a.GetString() ?? "" : "";
+            if (!string.Equals(app, "WendyDrop", StringComparison.OrdinalIgnoreCase)) return;
+
+            string ip = root.TryGetProperty("ip", out var ipEl) ? (ipEl.GetString() ?? "").Trim() : "";
+            if (string.IsNullOrEmpty(ip)) ip = fallbackIp;
+            if (!IPAddress.TryParse(ip, out var parsedIp) || IPAddress.IsLoopback(parsedIp)) return;
+            if (IsOwnLanIp(ip)) return;
+
+            int port = root.TryGetProperty("port", out var pEl) && pEl.TryGetInt32(out int pVal) ? pVal : 8080;
+            if (port is <= 0 or > 65535) return;
+            string pin = root.TryGetProperty("pin", out var pinEl) ? (pinEl.GetString() ?? "").Trim() : "";
+            string type = root.TryGetProperty("deviceType", out var tEl) ? (tEl.GetString() ?? "windows").Trim() : "windows";
+            string name = root.TryGetProperty("deviceName", out var nEl) ? (nEl.GetString() ?? "").Trim() : "";
+            if (string.IsNullOrEmpty(name) && root.TryGetProperty("name", out var n2)) name = (n2.GetString() ?? "").Trim();
+            if (string.IsNullOrEmpty(name)) name = $"WendyDrop ({ip})";
+
+            var dto = new WendyPeerDto(ip, port, pin, name, type, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            _peers[$"{ip}:{port}"] = dto;
+            NotifyChanged();
+        }
+        catch { }
+    }
+
+    private async Task ConnectWsLoopAsync()
+    {
+        var cts = new CancellationTokenSource();
+        _wsCts = cts;
+        var ct = cts.Token;
+
+        try
+        {
+            var ws = new ClientWebSocket();
+            ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
+            _ws = ws;
+            string wsUrl = $"ws://{_targetIp}:{_targetPort}/ws?pin={Uri.EscapeDataString(_targetPin)}&name={Uri.EscapeDataString(_nickname)}";
+            await ws.ConnectAsync(new Uri(wsUrl), ct).ConfigureAwait(false);
+
+            _reconnectAttempt = 0;
+            _status = "connected";
+            _error = "";
+            _onlineCount = 2;
+            await SendWsJsonAsync(new { type = "hello", deviceName = _nickname, deviceType = "windows" }).ConfigureAwait(false);
+            await FlushPendingTextsAsync().ConfigureAwait(false);
+            NotifyChanged();
+
+            byte[] buf = new byte[64 * 1024];
+            var ms = new MemoryStream();
+            while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+            {
+                var res = await ws.ReceiveAsync(buf, ct).ConfigureAwait(false);
+                if (res.MessageType == WebSocketMessageType.Close) break;
+                ms.Write(buf, 0, res.Count);
+                if (res.EndOfMessage)
+                {
+                    string txt = Encoding.UTF8.GetString(ms.ToArray());
+                    ms.SetLength(0);
+                    HandleWsIncoming(txt);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!_manualDisconnect && !ct.IsCancellationRequested)
+            {
+                if (ex.Message.Contains("403"))
+                {
+                    _status = "error";
+                    _error = "Неверный PIN-код";
+                    NotifyChanged();
+                    return;
+                }
+            }
+        }
+
+        if (!_manualDisconnect && !string.IsNullOrEmpty(_targetIp) && !ct.IsCancellationRequested)
+        {
+            int attempt = Interlocked.Increment(ref _reconnectAttempt);
+            if (attempt <= 6)
+            {
+                _status = "reconnecting";
+                _error = "";
+                NotifyChanged();
+                await Task.Delay(Math.Min(3500, 700 * attempt)).ConfigureAwait(false);
+                if (!_manualDisconnect && !string.IsNullOrEmpty(_targetIp)) _ = ConnectWsLoopAsync();
+            }
+            else
+            {
+                _status = "error";
+                _error = "Соединение с WendyDrop потеряно";
+                NotifyChanged();
+            }
+        }
+    }
+
+    private async Task FlushPendingTextsAsync()
+    {
+        List<WendyMsg> copy;
+        lock (_sync)
+        {
+            if (_pendingTexts.Count == 0) return;
+            copy = _pendingTexts.ToList();
+            _pendingTexts.Clear();
+        }
+        foreach (var m in copy)
+        {
+            await SendWsJsonAsync(new { type = "text", id = m.id, sender = _nickname, text = m.text, timestamp = m.timestamp }).ConfigureAwait(false);
+            m.status = "done";
+            UpsertAndSave(m);
+        }
+    }
+
+    private async Task SendWsJsonAsync(object payload)
+    {
+        var ws = _ws;
+        if (ws == null || ws.State != WebSocketState.Open) return;
+        try
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload));
+            await ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch { }
+    }
+
+    private void HandleWsIncoming(string raw)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            string mtype = (root.TryGetProperty("type", out var tEl) ? tEl.GetString() : "")?.Trim().ToLowerInvariant() ?? "";
+            if (mtype == "online_count")
+            {
+                _onlineCount = Math.Max(1, root.TryGetProperty("count", out var cEl) && cEl.TryGetInt32(out int c) ? c : 2);
+                NotifyChanged();
+                return;
+            }
+            if (mtype == "history_sync" && root.TryGetProperty("messages", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                lock (_sync)
+                {
+                    foreach (var el in arr.EnumerateArray())
+                    {
+                        var parsed = ParseWireMsg(el);
+                        if (parsed != null) UpsertMessageLocked(parsed);
+                    }
+                    PersistLocked();
+                }
+                NotifyChanged();
+                return;
+            }
+            if (mtype is "text" or "message" or "chat" or "chat_message" or "file")
+            {
+                var parsed = ParseWireMsg(root);
+                if (parsed != null)
+                {
+                    UpsertAndSave(parsed);
+                    NotifyChanged();
+                }
+            }
+        }
+        catch { }
+    }
+
+    private WendyMsg? ParseWireMsg(JsonElement el)
+    {
+        string type = (el.TryGetProperty("type", out var tEl) ? tEl.GetString() : "")?.Trim().ToLowerInvariant() ?? "text";
+        string filename = el.TryGetProperty("filename", out var fn) ? (fn.GetString() ?? "").Trim() : "";
+        if (string.IsNullOrEmpty(filename) && el.TryGetProperty("fileName", out var fn2)) filename = (fn2.GetString() ?? "").Trim();
+        bool isFile = type == "file" || !string.IsNullOrEmpty(filename);
+
+        string id = el.TryGetProperty("id", out var idEl) ? (idEl.GetString() ?? "").Trim() : "";
+        if (string.IsNullOrEmpty(id)) id = Guid.NewGuid().ToString();
+        string sender = el.TryGetProperty("sender", out var sEl) ? (sEl.GetString() ?? "").Trim() : "";
+        if (string.IsNullOrEmpty(sender)) sender = "Собеседник";
+        long ts = el.TryGetProperty("timestamp", out var tsEl) && tsEl.TryGetInt64(out long tsVal) ? tsVal : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        if (isFile)
+        {
+            string url = el.TryGetProperty("url", out var uEl) ? (uEl.GetString() ?? "").Trim() : "";
+            if (string.IsNullOrEmpty(url) && !string.IsNullOrEmpty(filename))
+                url = $"http://{_targetIp}:{_targetPort}/files/{Uri.EscapeDataString(filename)}";
+            long sz = el.TryGetProperty("size", out var szEl) && szEl.TryGetInt64(out long szVal) ? szVal : 0;
+            return new WendyMsg
+            {
+                id = id, sender = sender, type = "file", filename = string.IsNullOrEmpty(filename) ? "file" : filename,
+                size = sz, url = url, mimeType = GuessMime(filename), timestamp = ts, isMine = sender == _nickname
+            };
+        }
+
+        string text = el.TryGetProperty("text", out var txEl) ? (txEl.GetString() ?? "") : "";
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return new WendyMsg { id = id, sender = sender, type = "text", text = text, mimeType = "text/plain", timestamp = ts, isMine = sender == _nickname };
+    }
+
+    private void UpsertAndSave(WendyMsg msg)
+    {
+        lock (_sync)
+        {
+            UpsertMessageLocked(msg);
+            PersistLocked();
+        }
+    }
+
+    private void UpsertMessageLocked(WendyMsg msg)
+    {
+        int idx = _messages.FindIndex(m => m.id == msg.id);
+        if (idx >= 0)
+        {
+            var prev = _messages[idx];
+            if (prev.downloaded && !msg.downloaded) { msg.downloaded = true; msg.localPath = prev.localPath; }
+            _messages[idx] = msg;
+        }
+        else
+        {
+            bool dup = _messages.Any(m => m.sender == msg.sender && m.type == msg.type && m.text == msg.text && m.filename == msg.filename && Math.Abs(m.timestamp - msg.timestamp) < 1500);
+            if (!dup) _messages.Add(msg);
+        }
+        while (_messages.Count > 250) _messages.RemoveAt(0);
+    }
+
+    private void RefreshDownloadedFlagsLocked()
+    {
+        foreach (var m in _messages)
+        {
+            if (m.type != "file") continue;
+            if (!string.IsNullOrEmpty(m.localPath) && File.Exists(m.localPath))
+            {
+                m.downloaded = true;
+            }
+            else
+            {
+                m.downloaded = false;
+                m.localPath = "";
+            }
+        }
+    }
+
+    private void PersistLocked()
+    {
+        if (string.IsNullOrEmpty(_roomKey)) return;
+        try { File.WriteAllText(HistoryFilePath(_roomKey), JsonSerializer.Serialize(_messages), Encoding.UTF8); } catch { }
+    }
+
+    private List<WendyMsg> LoadHistory(string key)
+    {
+        try
+        {
+            string p = HistoryFilePath(key);
+            if (!File.Exists(p)) return [];
+            return JsonSerializer.Deserialize<List<WendyMsg>>(File.ReadAllText(p, Encoding.UTF8)) ?? [];
+        }
+        catch { return []; }
+    }
+
+    private string HistoryFilePath(string key) => Path.Combine(_storageDir, $"history_{key}.json");
+
+    private void CloseWsOnly()
+    {
+        try { _wsCts?.Cancel(); } catch { }
+        try { _ws?.Dispose(); } catch { }
+        _ws = null;
+        _wsCts = null;
+    }
+
+    private bool PruneExpiredPeers(long nowMs)
+    {
+        bool changed = false;
+        foreach (var kv in _peers)
+        {
+            if (nowMs - kv.Value.lastSeenMs > 7000)
+            {
+                if (_peers.TryRemove(kv.Key, out _)) changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static List<IPAddress> GetBroadcastTargets()
+    {
+        var list = new HashSet<IPAddress> { IPAddress.Broadcast };
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    byte[] ipBytes = ua.Address.GetAddressBytes();
+                    byte[] maskBytes = ua.IPv4Mask.GetAddressBytes();
+                    byte[] bcast = new byte[4];
+                    for (int i = 0; i < 4; i++) bcast[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
+                    list.Add(new IPAddress(bcast));
+                }
+            }
+        }
+        catch { }
+        return list.ToList();
+    }
+
+    private static bool IsOwnLanIp(string ip)
+    {
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+            {
+                if (ua.Address.AddressFamily == AddressFamily.InterNetwork && string.Equals(ua.Address.ToString(), ip, StringComparison.Ordinal))
+                    return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static void OpenWithShell(string path)
+    {
+        try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { }
+    }
+
+    private static string UniqueFilePath(string dir, string name)
+    {
+        string dst = Path.Combine(dir, name);
+        if (!File.Exists(dst)) return dst;
+        string stem = Path.GetFileNameWithoutExtension(name);
+        string ext = Path.GetExtension(name);
+        int i = 1;
+        while (File.Exists(dst)) dst = Path.Combine(dir, $"{stem}_{i++}{ext}");
+        return dst;
+    }
+
+    private static string SanitizeFileName(string raw) =>
+        string.IsNullOrWhiteSpace(raw) ? "file" : Regex.Replace(raw.Trim(), @"[\\/:*?""<>|]", "_");
+
+    private static string GuessMime(string name)
+    {
+        return Path.GetExtension(name).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            ".bmp" => "image/bmp",
+            ".apk" => "application/vnd.android.package-archive",
+            _ => "application/octet-stream"
+        };
+    }
+
+    private static WendyMsg CloneMsg(WendyMsg m) => new()
+    {
+        id = m.id, sender = m.sender, type = m.type, text = m.text, filename = m.filename,
+        size = m.size, url = m.url, mimeType = m.mimeType, timestamp = m.timestamp,
+        isMine = m.isMine, status = m.status, progress = m.progress, downloaded = m.downloaded, localPath = m.localPath
+    };
+
+    private void NotifyChanged() => StateChanged?.Invoke();
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _manualDisconnect = true;
+        StopDiscovery();
+        CloseWsOnly();
+        _http.Dispose();
+    }
+
+    private sealed class ProgressReadStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly long _total;
+        private readonly Action<int> _onPercent;
+        private long _read;
+        private long _lastTick;
+
+        public ProgressReadStream(Stream inner, long total, Action<int> onPercent)
+        {
+            _inner = inner;
+            _total = total;
+            _onPercent = onPercent;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => _total;
+        public override long Position { get => _read; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int n = _inner.Read(buffer, offset, count);
+            Report(n);
+            return n;
+        }
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int n = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            Report(n);
+            return n;
+        }
+        private void Report(int n)
+        {
+            if (n <= 0 || _total <= 0) return;
+            _read += n;
+            long tick = Environment.TickCount64;
+            if (tick - _lastTick >= 100)
+            {
+                _lastTick = tick;
+                _onPercent((int)Math.Clamp(_read * 100L / _total, 1, 99));
+            }
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}
