@@ -362,6 +362,12 @@ function connectWebSocket() {
           Number(msg.data?.durationSec) || 5
         );
       }
+      else if (msg.type === 'clipboard_sync') {
+        const clipText = msg.data?.text;
+        if (typeof clipText === 'string' && clipText.length > 0) {
+          window.LuminaNative?.setClipboardText?.(clipText);
+        }
+      }
       else if (msg.type === 'input_blocked') showBlockedNotice(msg.data?.message);
     } catch {}
   });
@@ -482,7 +488,14 @@ async function requestAppRestart(elevated) {
       setTimeout(() => {
         reconnectDelay = 400;
         forceReconnect();
-        refreshHttpState();
+        window.addEventListener('lumina-clipboard-out', (ev) => {
+  const clipText = ev?.detail?.text;
+  if (typeof clipText === 'string' && clipText.length > 0) {
+    sendWs({ type: 'clipboard_sync', text: clipText });
+  }
+});
+
+refreshHttpState();
       }, 1500);
     } else {
       showToast(res?.error || 'Не удалось перезапустить пульт');
@@ -690,7 +703,14 @@ statusBtn.addEventListener('click', () => {
   sendWs({ type: 'reset_input' });
   reconnectDelay = 500;
   forceReconnect();
-  refreshHttpState();
+  window.addEventListener('lumina-clipboard-out', (ev) => {
+  const clipText = ev?.detail?.text;
+  if (typeof clipText === 'string' && clipText.length > 0) {
+    sendWs({ type: 'clipboard_sync', text: clipText });
+  }
+});
+
+refreshHttpState();
 });
 
 // Volume slider
@@ -836,7 +856,14 @@ function handleResume() {
   screenApi?.handleVisibilityChange();
   if (document.visibilityState === 'visible') {
     ensureAlive();
-    refreshHttpState();
+    window.addEventListener('lumina-clipboard-out', (ev) => {
+  const clipText = ev?.detail?.text;
+  if (typeof clipText === 'string' && clipText.length > 0) {
+    sendWs({ type: 'clipboard_sync', text: clipText });
+  }
+});
+
+refreshHttpState();
   }
 }
 
@@ -847,7 +874,21 @@ window.addEventListener('focus', handleResume);
 window.addEventListener('online', () => {
   reconnectDelay = 500;
   forceReconnect();
-  refreshHttpState();
+  window.addEventListener('lumina-clipboard-out', (ev) => {
+  const clipText = ev?.detail?.text;
+  if (typeof clipText === 'string' && clipText.length > 0) {
+    sendWs({ type: 'clipboard_sync', text: clipText });
+  }
+});
+
+refreshHttpState();
+});
+
+window.addEventListener('lumina-clipboard-out', (ev) => {
+  const clipText = ev?.detail?.text;
+  if (typeof clipText === 'string' && clipText.length > 0) {
+    sendWs({ type: 'clipboard_sync', text: clipText });
+  }
 });
 
 refreshHttpState();

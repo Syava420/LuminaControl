@@ -29,6 +29,7 @@ public sealed class RemoteManager : IDisposable
     public DropController Drop { get; }
     public RemoteServer Server { get; }
     public PhoneFinderController Finder { get; }
+    public ClipboardSyncController ClipboardSync { get; }
     private readonly LanDiscoveryService _discovery;
 
     public Action<string, int>? OnRemoteBrightnessRequested { get; set; }
@@ -59,6 +60,11 @@ public sealed class RemoteManager : IDisposable
         Server.UpdateIdentity(Config.DeviceId, Config.DeviceName);
         Finder = new PhoneFinderController(this);
         Server.OnFinderRegister = Finder.RegisterFromPhone;
+        ClipboardSync = new ClipboardSyncController(
+            () => Config.ClipboardSyncEnabled,
+            text => Server.BroadcastClipboard(text)
+        );
+        Server.OnClipboardFromPhone = text => ClipboardSync.ApplyFromPhone(text);
         Server.PairApprovalHandler = (clientName, remoteIp, scope) =>
             PairApprovalWindow.RequestApprovalAsync(clientName, remoteIp, scope);
         Server.StatusChanged += () => StateUpdated?.Invoke();
@@ -282,6 +288,7 @@ public sealed class RemoteManager : IDisposable
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _netRefreshTimer?.Dispose();
         _discovery.Dispose();
+        ClipboardSync.Dispose();
         Finder.Dispose();
         Server.Dispose();
         Rgb.Dispose();

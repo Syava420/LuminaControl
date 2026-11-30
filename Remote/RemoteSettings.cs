@@ -31,6 +31,7 @@ public sealed class RemoteConfig
     public string FinderRoomKey { get; set; } = string.Empty;
     public string FinderAccessCode { get; set; } = string.Empty;
     public string FinderUrl { get; set; } = string.Empty;
+    public bool ClipboardSyncEnabled { get; set; } = true;
 }
 
 public static class RemoteSettings

@@ -112,6 +112,7 @@ public sealed partial class RemoteServer : IDisposable
     public string? LastError { get; private set; }
     public int ConnectedClientCount => _clients.Count;
     public Action<string, string, string>? OnFinderRegister { get; set; }
+    public Action<string>? OnClipboardFromPhone { get; set; }
 
     public event Action? StatusChanged;
 
@@ -227,6 +228,12 @@ public sealed partial class RemoteServer : IDisposable
         if (_clients.IsEmpty) return false;
         BroadcastEvent("find_phone", new { cmd, cmdId, durationSec });
         return true;
+    }
+
+    public void BroadcastClipboard(string text)
+    {
+        if (_clients.IsEmpty || string.IsNullOrEmpty(text)) return;
+        BroadcastEvent("clipboard_sync", new { text });
     }
 
     private void StopInternal()
@@ -983,6 +990,14 @@ public sealed partial class RemoteServer : IDisposable
                         GetString(root, "accessCode"),
                         GetString(root, "finderUrl")
                     );
+                    break;
+                }
+
+                case "clipboard_sync":
+                {
+                    string clipText = GetString(root, "text");
+                    if (!string.IsNullOrEmpty(clipText))
+                        OnClipboardFromPhone?.Invoke(clipText);
                     break;
                 }
             }
