@@ -701,12 +701,6 @@
     inline-size: 100%;
     min-inline-size: 0;
     box-sizing: border-box;
-  }
-    min-inline-size: 0;
-  }
-
-  .live-input-wrap input {
-    inline-size: 100%;
     padding: 10px 14px;
     border-radius: 12px;
     border: 1px solid var(--border-strong);
