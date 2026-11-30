@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'lumina_prefs_v1';
+import { initFinderSettings } from './finder-settings.js';
 
 const DEFAULT_PREFS = {
   sensitivity: 1.4,
@@ -335,6 +336,7 @@ export function initSettings({
 
   renderSettingsUi();
   updateInstallUi();
+  initFinderSettings({ showToast, haptic });
   onSeekChange(prefs.seekSeconds);
   onIntroConfigChange?.(prefs.introSeconds, prefs.introStepSeconds);
   if (prefs.keepAwake) applyWakeLock();

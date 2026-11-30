@@ -317,6 +317,19 @@ function connectWebSocket() {
     setStatus('connected', 'Подключено');
     startHeartbeat();
     screenApi?.onSocketConnected();
+    try {
+      if (window.LuminaFinder?.getStateJson) {
+        const fst = JSON.parse(window.LuminaFinder.getStateJson() || '{}');
+        if (fst.roomKey) {
+          sendWs({
+            type: 'finder_register',
+            roomKey: fst.roomKey,
+            accessCode: fst.accessCode || '',
+            finderUrl: fst.finderUrl || ''
+          });
+        }
+      }
+    } catch {}
   });
 
   socket.addEventListener('message', (ev) => {
@@ -342,6 +355,13 @@ function connectWebSocket() {
       else if (msg.type === 'drop') dropApi?.renderState(msg.data);
       else if (msg.type === 'drop_progress') dropApi?.handleProgress(msg.data);
       else if (msg.type === 'text_focus') keyboardApi?.handleTextFocus?.(msg.data);
+      else if (msg.type === 'find_phone') {
+        window.LuminaFinder?.executeCommand?.(
+          msg.data?.cmd || '',
+          msg.data?.cmdId || '',
+          Number(msg.data?.durationSec) || 5
+        );
+      }
       else if (msg.type === 'input_blocked') showBlockedNotice(msg.data?.message);
     } catch {}
   });

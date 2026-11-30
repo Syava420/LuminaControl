@@ -778,6 +778,28 @@
           </label>
         </div>
 
+        <div id="finderSettingsCard" class="setting-block install-card finder-card" hidden>
+          <div class="setting-row">
+            <span class="setting-label">Поиск телефона (сирена, GPS, фото)</span>
+            <label class="switch">
+              <input id="finderEnabledToggle" type="checkbox">
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="finder-code-row">
+            <input id="finderCodeInput" type="text" class="finder-code-input" placeholder="Код доступа (от 4 символов)" autocomplete="off" spellcheck="false">
+            <button id="finderSaveCodeBtn" type="button" class="btn btn-surface">Сохранить</button>
+          </div>
+          <p id="finderUrlNote" class="muted-note finder-url-note"></p>
+          <p id="finderPermsNote" class="muted-note"></p>
+          <div class="finder-actions-row">
+            <button id="finderPermsBtn" type="button" class="btn btn-surface">Разрешения</button>
+            <button id="finderCopyUrlBtn" type="button" class="btn btn-surface">Ссылка</button>
+            <button id="finderTestRingBtn" type="button" class="btn btn-accent">Тест сирены</button>
+            <button id="finderStopRingBtn" type="button" class="btn btn-accent" hidden>Стоп сирены</button>
+          </div>
+        </div>
+
         <div class="setting-block install-card">
           <span class="setting-label">Приложение на телефон</span>
           <button id="installAppBtn" type="button" class="btn btn-accent" hidden>Установить на главный экран</button>

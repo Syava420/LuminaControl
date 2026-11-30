@@ -1205,6 +1205,35 @@
     line-height: 1.5;
   }
 
+  .finder-card {
+    display: grid;
+    gap: 8px;
+  }
+
+  .finder-code-row,
+  .finder-actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .finder-code-input {
+    flex: 1 1 140px;
+    min-width: 0;
+    padding: 9px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.9rem;
+  }
+
+  .finder-url-note {
+    word-break: break-all;
+  }
+
   /* Persistent Input Blocked Toast (Top Layer popover) */
   .toast-region {
     position: fixed;
