@@ -593,9 +593,38 @@ screenApi = initScreenView({
   getPrefs: () => prefs,
   ensureAlive,
   haptic,
+  onDoubleTap: () => axiomApi?.handlePadDoubleTap?.() ?? false,
   onModeChange: () => touchpadApi?.releaseHeldMouse(),
   onFullscreenClose: () => keyboardApi?.closeScreenKb()
 });
+
+const cardTouchpad = document.getElementById('cardTouchpad');
+const padLandscapePill = document.getElementById('padLandscapePill');
+if (padLandscapePill && cardTouchpad) {
+  const syncPill = () => {
+    const open = cardTouchpad.classList.contains('is-landscape-tools-open');
+    padLandscapePill.setAttribute('aria-expanded', String(open));
+    padLandscapePill.textContent = open ? '✕ Скрыть' : '⚙ Панель';
+  };
+  padLandscapePill.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    haptic();
+    cardTouchpad.classList.toggle('is-landscape-tools-open');
+    syncPill();
+  });
+  document.getElementById('touchpad')?.addEventListener('pointerdown', () => {
+    if (cardTouchpad.classList.contains('is-landscape-tools-open')) {
+      cardTouchpad.classList.remove('is-landscape-tools-open');
+      syncPill();
+    }
+  });
+  document.getElementById('screenStage')?.addEventListener('pointerdown', () => {
+    if (cardTouchpad.classList.contains('is-landscape-tools-open')) {
+      cardTouchpad.classList.remove('is-landscape-tools-open');
+      syncPill();
+    }
+  });
+}
 
 keyboardApi = initKeyboard({
   sendReliable,

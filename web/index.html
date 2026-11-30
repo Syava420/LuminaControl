@@ -198,7 +198,8 @@
     </section>
 
     <section id="panel-input" class="tab-panel" role="tabpanel" aria-labelledby="tab-input" hidden>
-      <article class="card card-touchpad">
+      <article id="cardTouchpad" class="card card-touchpad">
+        <button id="padLandscapePill" type="button" class="pad-landscape-pill" aria-expanded="false" aria-label="Показать или скрыть панель управления">⚙ Панель</button>
         <div class="pad-mode-bar">
           <div class="segmented" role="group" aria-label="Режим панели мыши">
             <button type="button" class="seg-btn is-active" data-pad-view="touchpad" aria-pressed="true">Тачпад</button>
@@ -237,39 +238,39 @@
             <span id="axiomBuyAmountLabel" class="axiom-btn-sub">2 SOL</span>
           </button>
 
-          <div id="touchpad" class="touchpad-surface" tabindex="0" aria-label="Сенсорная панель управления курсором">
+          <div id="touchpad" class="touchpad-surface pad-center-pane" tabindex="0" aria-label="Сенсорная панель управления курсором">
             <span id="touchpadBadge" class="pad-badge" hidden></span>
             <span id="touchpadWatermark" class="touchpad-watermark" aria-hidden="true">1 тап — ЛКМ · 2× — двойной клик · 2 пальца — скролл</span>
+          </div>
+
+          <div id="screenInlineWrap" class="screen-inline-wrap pad-center-pane" hidden>
+            <div id="screenStage" class="screen-stage" tabindex="0" aria-label="Живой экран компьютера">
+              <div id="screenRotator" class="screen-rotator">
+                <div id="screenCanvasWrap" class="screen-canvas-wrap">
+                  <canvas id="screenCanvas" width="960" height="600"></canvas>
+                  <canvas id="screenRoiCanvas" class="screen-roi-canvas" hidden></canvas>
+                </div>
+              </div>
+              <span id="screenClickRipple" class="screen-ripple" aria-hidden="true"></span>
+              <span id="screenBadge" class="pad-badge" hidden></span>
+              <button id="screenZoomResetBtn" type="button" class="pad-help-btn screen-zoom-btn" hidden aria-label="Сбросить приближение">1.0×</button>
+              <div id="screenHintOverlay" class="screen-hint-overlay">Подключение к экрану ПК...</div>
+            </div>
+
+            <div id="screenTouchModeBar" class="screen-touch-bar">
+              <span class="timer-caption">Управление</span>
+              <div class="segmented screen-mode-switch" role="group" aria-label="Режим касания экрана">
+                <button type="button" class="seg-btn is-active" data-screen-touch="cursor" aria-pressed="true">🖱 Курсор</button>
+                <button type="button" class="seg-btn" data-screen-touch="tap" aria-pressed="false">👆 Тап в точку</button>
+              </div>
+              <button id="screenHdBtn" type="button" class="pill-btn screen-hd-btn is-active" aria-pressed="true" title="Чёткий режим (PNG в покое и 1:1 при увеличении)">HD</button>
+            </div>
           </div>
 
           <button id="axiomSellBtn" type="button" class="btn btn-axiom-sell axiom-side-btn" disabled hidden>
             <span class="axiom-btn-title">Продать</span>
             <span class="axiom-btn-sub">100%</span>
           </button>
-        </div>
-
-        <div id="screenInlineWrap" class="screen-inline-wrap" hidden>
-          <div id="screenStage" class="screen-stage" tabindex="0" aria-label="Живой экран компьютера">
-            <div id="screenRotator" class="screen-rotator">
-              <div id="screenCanvasWrap" class="screen-canvas-wrap">
-                <canvas id="screenCanvas" width="960" height="600"></canvas>
-                <canvas id="screenRoiCanvas" class="screen-roi-canvas" hidden></canvas>
-              </div>
-            </div>
-            <span id="screenClickRipple" class="screen-ripple" aria-hidden="true"></span>
-            <span id="screenBadge" class="pad-badge" hidden></span>
-            <button id="screenZoomResetBtn" type="button" class="pad-help-btn screen-zoom-btn" hidden aria-label="Сбросить приближение">1.0×</button>
-            <div id="screenHintOverlay" class="screen-hint-overlay">Подключение к экрану ПК...</div>
-          </div>
-
-          <div id="screenTouchModeBar" class="screen-touch-bar">
-            <span class="timer-caption">Управление</span>
-            <div class="segmented screen-mode-switch" role="group" aria-label="Режим касания экрана">
-              <button type="button" class="seg-btn is-active" data-screen-touch="cursor" aria-pressed="true">🖱 Курсор</button>
-              <button type="button" class="seg-btn" data-screen-touch="tap" aria-pressed="false">👆 Тап в точку</button>
-            </div>
-            <button id="screenHdBtn" type="button" class="pill-btn screen-hd-btn is-active" aria-pressed="true" title="Чёткий режим (PNG в покое и 1:1 при увеличении)">HD</button>
-          </div>
         </div>
 
         <div class="mouse-buttons">

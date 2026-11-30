@@ -9,6 +9,7 @@ export function initScreenView({
   getPrefs,
   ensureAlive,
   haptic,
+  onDoubleTap,
   onModeChange,
   onFullscreenClose
 }) {
@@ -390,6 +391,12 @@ export function initScreenView({
       if (isDoubleTapPending) {
         isDoubleTapPending = false;
         haptic();
+        if (onDoubleTap?.()) {
+          viewport.showBadge('Pulse');
+          viewport.showRipple(e.clientX, e.clientY);
+          lastTapNorm = null;
+          return;
+        }
         viewport.showBadge('2× Клик');
         viewport.showRipple(e.clientX, e.clientY);
         if (touchMode === 'tap') {
