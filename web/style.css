@@ -687,13 +687,21 @@
 
   .live-row {
     display: grid;
-    grid-template-columns: 1fr auto auto;
-    gap: 8px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
     align-items: center;
   }
 
   .live-input-wrap {
     position: relative;
+    min-inline-size: 0;
+  }
+
+  .live-input-wrap input {
+    inline-size: 100%;
+    min-inline-size: 0;
+    box-sizing: border-box;
+  }
     min-inline-size: 0;
   }
 
@@ -1364,8 +1372,14 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 5px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .pad-mode-bar::-webkit-scrollbar {
+    display: none;
   }
 
   .screen-toolbar {
@@ -1670,19 +1684,27 @@
     flex-shrink: 0;
   }
 
+  .kb-drawer[hidden] {
+    display: none;
+  }
+
   .kb-drawer {
     flex-shrink: 0;
     border-top: 1px solid var(--border);
     padding-top: 8px;
     display: grid;
     gap: 7px;
+    min-inline-size: 0;
   }
 
   .kb-drawer-head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
+  }
+
+  .kb-drawer-head .kb-close-btn {
+    margin-inline-start: auto;
   }
 
   .kb-drawer-head .seg-btn {
@@ -2016,9 +2038,21 @@
     padding-block: 4px;
   }
 
-  .kb-drawer {
-    padding-top: 5px;
-    gap: 5px;
+  #panel-input .card-touchpad:has(#kbDrawer:not([hidden])) .pad-mode-bar,
+  #panel-input .card-touchpad:has(#kbDrawer:not([hidden])) .screen-touch-bar,
+  #panel-input .card-touchpad:has(#kbDrawer:not([hidden])) .mouse-buttons,
+  #panel-input .card-touchpad:has(#kbDrawer:not([hidden])) .pad-landscape-pill {
+    display: none;
+  }
+
+  #panel-input .kb-drawer {
+    padding: 4px 6px;
+    gap: 4px;
+    background: rgba(16, 21, 31, 0.96);
+  }
+
+  #panel-input .kb-drawer-head {
+    gap: 4px;
   }
 
   .kb-quick-strip .btn {

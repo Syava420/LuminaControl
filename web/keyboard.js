@@ -155,10 +155,11 @@ function bindLiveInputField({
   return { reset: resetLiveAnchor };
 }
 
-export function initKeyboard({ sendReliable, haptic, showToast }) {
+export function initKeyboard({ sendReliable, haptic, showToast, onOpenKeyboard }) {
   const kbDrawer = document.getElementById('kbDrawer');
   const kbToggleBtn = document.getElementById('kbToggleBtn');
   const kbCloseBtn = document.getElementById('kbCloseBtn');
+  const kbAutoBtn = document.getElementById('kbAutoBtn');
   const modeBtns = [...document.querySelectorAll('[data-kb-mode]')];
   const liveBox = document.getElementById('kbLiveBox');
   const draftBox = document.getElementById('kbDraftBox');
@@ -209,10 +210,34 @@ export function initKeyboard({ sendReliable, haptic, showToast }) {
     haptic
   });
 
-  function setDrawerOpen(open, focusInput = false) {
+  let autoKbEnabled = (() => {
+    try { return localStorage.getItem('lumina_auto_kb') !== 'false'; } catch { return true; }
+  })();
+  let autoOpenedByFocus = false;
+
+  function syncAutoKbUi() {
+    if (!kbAutoBtn) return;
+    kbAutoBtn.classList.toggle('is-active', autoKbEnabled);
+    kbAutoBtn.setAttribute('aria-pressed', String(autoKbEnabled));
+  }
+  syncAutoKbUi();
+
+  kbAutoBtn?.addEventListener('click', () => {
+    haptic();
+    autoKbEnabled = !autoKbEnabled;
+    try { localStorage.setItem('lumina_auto_kb', String(autoKbEnabled)); } catch {}
+    syncAutoKbUi();
+    showToast(autoKbEnabled ? 'Автоклава включена' : 'Автоклава выключена');
+  });
+
+  function setDrawerOpen(open, focusInput = false, isAuto = false) {
     if (!kbDrawer) return;
     const isOpen = Boolean(open);
+    if (!isOpen) autoOpenedByFocus = false;
+    else if (isAuto) autoOpenedByFocus = true;
+    else autoOpenedByFocus = false;
     kbDrawer.hidden = !isOpen;
+    if (isOpen) onOpenKeyboard?.();
     if (kbToggleBtn) {
       kbToggleBtn.classList.toggle('is-active', isOpen);
       kbToggleBtn.setAttribute('aria-expanded', String(isOpen));
@@ -227,9 +252,12 @@ export function initKeyboard({ sendReliable, haptic, showToast }) {
     }
   }
 
-  function setScreenKbOpen(open, focusInput = false) {
+  function setScreenKbOpen(open, focusInput = false, isAuto = false) {
     if (!screenKbBar) return;
     const isOpen = Boolean(open);
+    if (!isOpen) autoOpenedByFocus = false;
+    else if (isAuto) autoOpenedByFocus = true;
+    else autoOpenedByFocus = false;
     screenKbBar.hidden = !isOpen;
     if (screenKbBtn) {
       screenKbBtn.classList.toggle('is-active', isOpen);
@@ -240,6 +268,27 @@ export function initKeyboard({ sendReliable, haptic, showToast }) {
       screenLiveInput?.focus();
     } else if (!isOpen) {
       screenLiveInput?.blur();
+    }
+  }
+
+  function handleTextFocus(data) {
+    if (!autoKbEnabled || !data) return;
+    const screenDlg = document.getElementById('screenDialog');
+    const inputPanel = document.getElementById('panel-input');
+    const isFullOpen = Boolean(screenDlg?.classList?.contains('is-open'));
+    const isInputTab = Boolean(inputPanel && !inputPanel.hidden);
+    if (!isFullOpen && !isInputTab) return;
+
+    if (data.focused) {
+      if (!data.byClick) return;
+      if (isFullOpen) {
+        if (screenKbBar?.hidden) setScreenKbOpen(true, true, true);
+      } else if (kbDrawer?.hidden) {
+        setDrawerOpen(true, true, true);
+      }
+    } else if (autoOpenedByFocus) {
+      if (isFullOpen && !screenKbBar?.hidden) setScreenKbOpen(false);
+      if (!kbDrawer?.hidden) setDrawerOpen(false);
     }
   }
 
@@ -334,6 +383,7 @@ export function initKeyboard({ sendReliable, haptic, showToast }) {
   });
 
   return {
+    handleTextFocus,
     closeAll: () => {
       setDrawerOpen(false);
       setScreenKbOpen(false);

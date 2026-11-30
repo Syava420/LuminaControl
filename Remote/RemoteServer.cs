@@ -96,6 +96,7 @@ public sealed partial class RemoteServer : IDisposable
 
     private readonly ConcurrentDictionary<Guid, WsClient> _clients = new();
     private readonly object _lifecycleSync = new();
+    private readonly TextFocusMonitor _textFocusMonitor;
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -139,6 +140,9 @@ public sealed partial class RemoteServer : IDisposable
         _drop.DropChanged += state => BroadcastEvent("drop", state);
         _drop.ProgressChanged += progress => BroadcastEvent("drop_progress", progress);
         WendyBridge.StateChanged += () => BroadcastEvent("wendy_update", new { ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }); // WendyDrop bridge
+        _textFocusMonitor = new TextFocusMonitor(
+            () => !_clients.IsEmpty,
+            (focused, byClick) => BroadcastEvent("text_focus", new { focused, byClick }));
     }
 
     public void UpdateToken(string token, string? chatToken = null)
@@ -657,6 +661,7 @@ public sealed partial class RemoteServer : IDisposable
                     _ => false
                 };
                 if (blocked) NotifyInputBlocked();
+                else if (kind == "click" && string.Equals(btn, "left", StringComparison.OrdinalIgnoreCase)) _textFocusMonitor.NotifyRemoteClick();
                 int code = ok || blocked ? 200 : 400;
                 string reason = code == 200 ? "OK" : "Bad Request";
                 await HttpHelper.WriteJsonAsync(stream, code, reason, new { ok, blocked }, ct).ConfigureAwait(false);
@@ -799,9 +804,14 @@ public sealed partial class RemoteServer : IDisposable
 
                 case "mouse_click":
                 {
-                    SystemInputController.ClickMouse(GetString(root, "button", "left"), out bool blocked);
+                    string clickBtn = GetString(root, "button", "left");
+                    SystemInputController.ClickMouse(clickBtn, out bool blocked);
                     if (blocked) NotifyInputBlocked();
-                    else NudgeActiveScreenStreams();
+                    else
+                    {
+                        NudgeActiveScreenStreams();
+                        if (string.Equals(clickBtn, "left", StringComparison.OrdinalIgnoreCase)) _textFocusMonitor.NotifyRemoteClick();
+                    }
                     break;
                 }
 
@@ -813,7 +823,11 @@ public sealed partial class RemoteServer : IDisposable
                     string action = GetString(root, "action", "click");
                     SystemInputController.MoveOrActAtScreenNorm(mon, nx, ny, action, out bool blocked);
                     if (blocked) NotifyInputBlocked();
-                    else NudgeActiveScreenStreams();
+                    else
+                    {
+                        NudgeActiveScreenStreams();
+                        if (action != "move") _textFocusMonitor.NotifyRemoteClick();
+                    }
                     break;
                 }
 
@@ -1194,6 +1208,7 @@ public sealed partial class RemoteServer : IDisposable
         if (_disposed) return;
         _disposed = true;
         Stop();
+        try { _textFocusMonitor.Dispose(); } catch { }
         try { WendyBridge.Dispose(); } catch { } // WendyDrop bridge
         _captureGate.Dispose();
     }

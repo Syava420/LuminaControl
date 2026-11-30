@@ -90,7 +90,11 @@ public sealed partial class RemoteServer
 
         bool ok = SystemInputController.MoveOrActAtScreenNorm(monitor, normX, normY, action, out bool blocked);
         if (blocked) NotifyInputBlocked();
-        else NudgeActiveScreenStreams();
+        else
+        {
+            NudgeActiveScreenStreams();
+            if (action != "move") _textFocusMonitor.NotifyRemoteClick();
+        }
 
         int code = ok || blocked ? 200 : 400;
         await HttpHelper.WriteJsonAsync(stream, code, code == 200 ? "OK" : "Bad Request", new { ok, blocked }, ct).ConfigureAwait(false);

@@ -341,6 +341,7 @@ function connectWebSocket() {
       else if (msg.type === 'axiom_ack') axiomApi?.handleAck(msg.data);
       else if (msg.type === 'drop') dropApi?.renderState(msg.data);
       else if (msg.type === 'drop_progress') dropApi?.handleProgress(msg.data);
+      else if (msg.type === 'text_focus') keyboardApi?.handleTextFocus?.(msg.data);
       else if (msg.type === 'input_blocked') showBlockedNotice(msg.data?.message);
     } catch {}
   });
@@ -629,7 +630,15 @@ if (padLandscapePill && cardTouchpad) {
 keyboardApi = initKeyboard({
   sendReliable,
   haptic,
-  showToast
+  showToast,
+  onOpenKeyboard: () => {
+    const c = document.getElementById('cardTouchpad');
+    const p = document.getElementById('padLandscapePill');
+    if (c?.classList.contains('is-landscape-tools-open')) {
+      c.classList.remove('is-landscape-tools-open');
+      if (p) { p.setAttribute('aria-expanded', 'false'); p.textContent = '⚙ Панель'; }
+    }
+  }
 });
 
 devicesApi = initDevices({
