@@ -29,6 +29,7 @@ export function createScreenViewport({ haptic, onStreamParamChange, onRoiChange,
 
   let isFullscreen = false;
   let isRotated90 = false;
+  let fillCover = false;
 
   let imgWidth = 960;
   let imgHeight = 600;
@@ -176,7 +177,9 @@ export function createScreenViewport({ haptic, onStreamParamChange, onRoiChange,
       screenRotator.style.setProperty('--rot-h', `${effH}px`);
     }
 
-    const scale = Math.min(effW / imgWidth, effH / imgHeight);
+    const scale = fillCover
+      ? Math.max(effW / imgWidth, effH / imgHeight)
+      : Math.min(effW / imgWidth, effH / imgHeight);
     fitW = Math.max(1, imgWidth * scale);
     fitH = Math.max(1, imgHeight * scale);
     baseX = (effW - fitW) / 2;
@@ -417,9 +420,15 @@ export function createScreenViewport({ haptic, onStreamParamChange, onRoiChange,
   window.addEventListener('orientationchange', () => requestAnimationFrame(layoutFit));
   window.addEventListener('resize', () => requestAnimationFrame(layoutFit));
 
+  function setFillCover(nextFill) {
+    fillCover = Boolean(nextFill);
+    requestAnimationFrame(layoutFit);
+  }
+
   return {
     screenStage,
     getZoom: () => zoom,
+    setFillCover,
     getVisibleRoiNorm,
     clearRoiOverlay,
     isFullscreen: () => isFullscreen,

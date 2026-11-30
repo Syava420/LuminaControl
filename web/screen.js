@@ -22,11 +22,16 @@ export function initScreenView({
   const screenFullMonitors = document.getElementById('screenFullMonitors');
   const screenHdBtn = document.getElementById('screenHdBtn');
   const screenFullHdBtn = document.getElementById('screenFullHdBtn');
+  const screenFillBtn = document.getElementById('screenFillBtn');
+  const screenFullFillBtn = document.getElementById('screenFullFillBtn');
 
   let isScreenMode = false;
   let touchMode = 'cursor'; // 'cursor' (relative touchpad over screen) | 'tap' (direct coordinate click)
   let hdEnabled = (() => {
     try { return localStorage.getItem('lumina_screen_hd') !== 'false'; } catch { return true; }
+  })();
+  let fillEnabled = (() => {
+    try { return localStorage.getItem('lumina_screen_fill') === 'true'; } catch { return false; }
   })();
   let isInputTabVisible = false;
   let selectedMonitor = 0;
@@ -78,6 +83,12 @@ export function initScreenView({
       btn.classList.toggle('is-active', hdEnabled);
       btn.setAttribute('aria-pressed', String(hdEnabled));
     }
+    for (const btn of [screenFillBtn, screenFullFillBtn]) {
+      if (!btn) continue;
+      btn.classList.toggle('is-active', fillEnabled);
+      btn.setAttribute('aria-pressed', String(fillEnabled));
+    }
+    viewport?.setFillCover?.(fillEnabled);
   }
 
   function scheduleRoiSync() {
@@ -140,8 +151,16 @@ export function initScreenView({
     syncHdUi();
     syncStreamState();
   }
+  function toggleFillMode() {
+    haptic();
+    fillEnabled = !fillEnabled;
+    try { localStorage.setItem('lumina_screen_fill', String(fillEnabled)); } catch {}
+    syncHdUi();
+  }
   screenHdBtn?.addEventListener('click', toggleHdMode);
   screenFullHdBtn?.addEventListener('click', toggleHdMode);
+  screenFillBtn?.addEventListener('click', toggleFillMode);
+  screenFullFillBtn?.addEventListener('click', toggleFillMode);
   syncHdUi();
 
   function setTouchMode(nextMode) {

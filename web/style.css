@@ -1907,16 +1907,35 @@
     display: none;
   }
 
+  body:has(#panel-input:not([hidden])) {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
   body:has(#panel-input:not([hidden])) .app-main {
     max-inline-size: 100%;
-    padding: 3px max(6px, env(safe-area-inset-right, 0px)) 3px max(6px, env(safe-area-inset-left, 0px));
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
   }
 
   #panel-input .card-touchpad {
     position: relative;
-    padding: 4px;
-    gap: 4px;
-    border-color: rgba(255, 255, 255, 0.06);
+    padding: 0;
+    gap: 0;
+    border: 0;
+    border-radius: 0;
+    background: #000;
+  }
+
+  #panel-input .screen-stage,
+  #panel-input .touchpad-surface {
+    border: 0;
+    border-radius: 0;
+    background: #000;
+  }
+
+  .screen-dialog-sheet,
+  .screen-full-host .screen-stage {
+    background: #000;
+    border: 0;
   }
 
   #panel-input .pad-landscape-pill {
