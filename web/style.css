@@ -1366,14 +1366,21 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 5px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    gap: 5px 6px;
+    flex-wrap: wrap;
   }
 
-  .pad-mode-bar::-webkit-scrollbar {
-    display: none;
+  .pad-mode-bar .seg-btn,
+  .pad-mode-bar .pill-btn,
+  .screen-touch-bar .seg-btn,
+  .screen-touch-bar .pill-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .screen-touch-bar {
+    flex-wrap: wrap;
+    gap: 4px;
   }
 
   .screen-toolbar {
