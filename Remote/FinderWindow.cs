@@ -102,11 +102,9 @@ public sealed class FinderWindow : Window
         var closeBtn = new Button
         {
             Content = "✕",
-            Width = 28,
-            Height = 28,
             Cursor = Cursors.Hand
         };
-        Styles.StyleActionButton(closeBtn);
+        Styles.StyleCloseButton(closeBtn);
         closeBtn.Click += (_, _) => Close();
         Grid.SetColumn(closeBtn, 1);
         head.Children.Add(closeBtn);

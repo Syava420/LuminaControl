@@ -256,24 +256,11 @@ public class MainWindow : Window
         dropBtn.Padding = new Thickness(10, 7, 10, 7);
         dropBtn.Click += (s, e) => OpenDropWindow();
 
-        var findBtn = new Button
-        {
-            Content = "Поиск",
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0),
-            Cursor = Cursors.Hand,
-            ToolTip = "Найти телефон (сирена, вспышка, GPS)"
-        };
-        Styles.StyleActionButton(findBtn);
-        findBtn.Padding = new Thickness(10, 7, 10, 7);
-        findBtn.Click += (s, e) => OpenFinderWindow();
-
         var headerActions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center
         };
-        headerActions.Children.Add(findBtn);
         headerActions.Children.Add(dropBtn);
         headerActions.Children.Add(_remoteBtn);
 
