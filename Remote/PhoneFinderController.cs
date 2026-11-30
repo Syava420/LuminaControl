@@ -1,0 +1,202 @@
+using System;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace LuminaControl.Remote;
+
+public sealed class PhoneFinderStatus
+{
+    public bool HasRoom { get; init; }
+    public string DeviceName { get; init; } = "Телефон";
+    public bool Ringing { get; init; }
+    public int BatteryPct { get; init; } = -1;
+    public bool HasLocation { get; init; }
+    public double Lat { get; init; }
+    public double Lng { get; init; }
+    public double AccuracyM { get; init; }
+    public long UpdatedAtMs { get; init; }
+    public string LastError { get; init; } = string.Empty;
+    public string FinderUrl { get; init; } = string.Empty;
+}
+
+/// <summary>
+/// Dispatches Phone Finder commands locally over Wi-Fi WebSocket and remotely via Firebase RTDB.
+/// </summary>
+public sealed class PhoneFinderController : IDisposable
+{
+    private const string DbBaseUrl = "https://luminacontrol-find-default-rtdb.firebaseio.com";
+    private const string HostingBaseUrl = "https://luminacontrol-find.web.app";
+
+    private readonly RemoteManager _remote;
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
+
+    public PhoneFinderController(RemoteManager remote)
+    {
+        _remote = remote;
+    }
+
+    public static string ComputeRoomKey(string accessCode)
+    {
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"lumina-find:{accessCode.Trim()}"));
+        return Convert.ToHexString(hash).ToLowerInvariant()[..32];
+    }
+
+    public void SaveAccessCode(string accessCode)
+    {
+        string clean = accessCode.Trim();
+        if (clean.Length < 4) return;
+        _remote.Config.FinderAccessCode = clean;
+        _remote.Config.FinderRoomKey = ComputeRoomKey(clean);
+        _remote.Config.FinderUrl = $"{HostingBaseUrl}/#k={Uri.EscapeDataString(clean)}";
+        RemoteSettings.Save(_remote.Config);
+    }
+
+    public void RegisterFromPhone(string roomKey, string accessCode, string finderUrl)
+    {
+        if (string.IsNullOrWhiteSpace(roomKey)) return;
+        bool changed = !string.Equals(_remote.Config.FinderRoomKey, roomKey, StringComparison.Ordinal) ||
+                       !string.Equals(_remote.Config.FinderAccessCode, accessCode, StringComparison.Ordinal);
+        if (!changed) return;
+
+        _remote.Config.FinderRoomKey = roomKey.Trim();
+        _remote.Config.FinderAccessCode = accessCode.Trim();
+        _remote.Config.FinderUrl = string.IsNullOrWhiteSpace(finderUrl) && !string.IsNullOrWhiteSpace(accessCode)
+            ? $"{HostingBaseUrl}/#k={Uri.EscapeDataString(accessCode.Trim())}"
+            : finderUrl.Trim();
+        RemoteSettings.Save(_remote.Config);
+    }
+
+    public string GetEffectiveFinderUrl()
+    {
+        if (!string.IsNullOrWhiteSpace(_remote.Config.FinderUrl))
+            return _remote.Config.FinderUrl;
+        if (!string.IsNullOrWhiteSpace(_remote.Config.FinderAccessCode))
+            return $"{HostingBaseUrl}/#k={Uri.EscapeDataString(_remote.Config.FinderAccessCode)}";
+        return HostingBaseUrl;
+    }
+
+    public async Task<(bool localSent, bool cloudSent, string? error)> SendCommandAsync(string cmdType, int durationSec = 5)
+    {
+        string cmdId = $"pc_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
+        bool localSent = _remote.Server.SendFindPhoneCommand(cmdType, cmdId, durationSec);
+        bool cloudSent = false;
+        string? err = null;
+
+        string roomKey = _remote.Config.FinderRoomKey;
+        if (!string.IsNullOrWhiteSpace(roomKey))
+        {
+            try
+            {
+                string json = JsonSerializer.Serialize(new
+                {
+                    type = cmdType,
+                    cmdId,
+                    createdAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    durationSec
+                });
+                using var content = new StringContent(json, Encoding.UTF8, "application/json");
+                using var resp = await _http.PutAsync($"{DbBaseUrl}/phones/{Uri.EscapeDataString(roomKey)}/command.json", content).ConfigureAwait(false);
+                cloudSent = resp.IsSuccessStatusCode;
+                if (!cloudSent) err = $"Firebase {(int)resp.StatusCode}";
+            }
+            catch (Exception ex)
+            {
+                err = ex.Message;
+            }
+        }
+        else if (!localSent)
+        {
+            err = "Сначала подключите телефон хотя бы раз или введите код доступа из LuminaMobile";
+        }
+
+        return (localSent, cloudSent, err);
+    }
+
+    public async Task<PhoneFinderStatus> FetchCloudStatusAsync()
+    {
+        string roomKey = _remote.Config.FinderRoomKey;
+        if (string.IsNullOrWhiteSpace(roomKey))
+        {
+            return new PhoneFinderStatus
+            {
+                HasRoom = false,
+                FinderUrl = GetEffectiveFinderUrl(),
+                LastError = "Нет сохранённого кода доступа телефона"
+            };
+        }
+
+        try
+        {
+            string raw = await _http.GetStringAsync($"{DbBaseUrl}/phones/{Uri.EscapeDataString(roomKey)}.json").ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(raw) || raw == "null")
+            {
+                return new PhoneFinderStatus { HasRoom = true, FinderUrl = GetEffectiveFinderUrl() };
+            }
+
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            string devName = "Телефон";
+            bool ringing = false;
+            int batt = -1;
+            long updated = 0;
+            string lastErr = "";
+
+            if (root.TryGetProperty("info", out var infoEl) && infoEl.ValueKind == JsonValueKind.Object)
+            {
+                if (infoEl.TryGetProperty("deviceName", out var dn)) devName = dn.GetString() ?? devName;
+                if (infoEl.TryGetProperty("updatedAtMs", out var u) && u.TryGetInt64(out long uv)) updated = uv;
+            }
+            if (root.TryGetProperty("status", out var stEl) && stEl.ValueKind == JsonValueKind.Object)
+            {
+                if (stEl.TryGetProperty("deviceName", out var dn)) devName = dn.GetString() ?? devName;
+                if (stEl.TryGetProperty("ringing", out var r) && r.ValueKind is JsonValueKind.True or JsonValueKind.False) ringing = r.GetBoolean();
+                if (stEl.TryGetProperty("batteryPct", out var b) && b.TryGetInt32(out int bv)) batt = bv;
+                if (stEl.TryGetProperty("updatedAtMs", out var u) && u.TryGetInt64(out long uv)) updated = Math.Max(updated, uv);
+                if (stEl.TryGetProperty("lastError", out var le)) lastErr = le.GetString() ?? "";
+            }
+
+            bool hasLoc = false;
+            double lat = 0, lng = 0, acc = 0;
+            if (root.TryGetProperty("location", out var locEl) && locEl.ValueKind == JsonValueKind.Object)
+            {
+                if (locEl.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True)
+                {
+                    hasLoc = true;
+                    if (locEl.TryGetProperty("lat", out var la)) lat = la.GetDouble();
+                    if (locEl.TryGetProperty("lng", out var ln)) lng = ln.GetDouble();
+                    if (locEl.TryGetProperty("accuracyM", out var ac)) acc = ac.GetDouble();
+                    if (batt < 0 && locEl.TryGetProperty("batteryPct", out var lb) && lb.TryGetInt32(out int lbv)) batt = lbv;
+                }
+            }
+
+            return new PhoneFinderStatus
+            {
+                HasRoom = true,
+                DeviceName = devName,
+                Ringing = ringing,
+                BatteryPct = batt,
+                HasLocation = hasLoc,
+                Lat = lat,
+                Lng = lng,
+                AccuracyM = acc,
+                UpdatedAtMs = updated,
+                LastError = lastErr,
+                FinderUrl = GetEffectiveFinderUrl()
+            };
+        }
+        catch (Exception ex)
+        {
+            return new PhoneFinderStatus
+            {
+                HasRoom = true,
+                FinderUrl = GetEffectiveFinderUrl(),
+                LastError = ex.Message
+            };
+        }
+    }
+
+    public void Dispose() => _http.Dispose();
+}

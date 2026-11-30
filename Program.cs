@@ -180,6 +180,10 @@ public static class Program
         dropItem.Click += (s, e) => Application.Current?.Dispatcher?.Invoke(() => _mainWindow?.OpenDropWindow());
         dropItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
 
+        var findItem = new System.Windows.Forms.ToolStripMenuItem("Найти телефон");
+        findItem.Click += (s, e) => Application.Current?.Dispatcher?.Invoke(() => _mainWindow?.OpenFinderWindow());
+        findItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
+
         var adminItem = new System.Windows.Forms.ToolStripMenuItem(
             StartupManager.IsElevated() ? "Перезапустить" : "Перезапустить от админа"
         );
@@ -197,6 +201,7 @@ public static class Program
         contextMenu.Items.Add(openItem);
         contextMenu.Items.Add(remoteItem);
         contextMenu.Items.Add(dropItem);
+        contextMenu.Items.Add(findItem);
         if (_remoteManager != null)
         {
             RgbTrayMenu.AttachToMenu(contextMenu, _remoteManager.Rgb, OpenRgbEditorWindow);

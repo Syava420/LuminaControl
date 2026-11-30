@@ -28,6 +28,7 @@ public sealed class RemoteManager : IDisposable
     public RgbController Rgb { get; }
     public DropController Drop { get; }
     public RemoteServer Server { get; }
+    public PhoneFinderController Finder { get; }
     private readonly LanDiscoveryService _discovery;
 
     public Action<string, int>? OnRemoteBrightnessRequested { get; set; }
@@ -56,6 +57,8 @@ public sealed class RemoteManager : IDisposable
         );
 
         Server.UpdateIdentity(Config.DeviceId, Config.DeviceName);
+        Finder = new PhoneFinderController(this);
+        Server.OnFinderRegister = Finder.RegisterFromPhone;
         Server.PairApprovalHandler = (clientName, remoteIp, scope) =>
             PairApprovalWindow.RequestApprovalAsync(clientName, remoteIp, scope);
         Server.StatusChanged += () => StateUpdated?.Invoke();
@@ -279,6 +282,7 @@ public sealed class RemoteManager : IDisposable
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _netRefreshTimer?.Dispose();
         _discovery.Dispose();
+        Finder.Dispose();
         Server.Dispose();
         Rgb.Dispose();
         Power.Dispose();

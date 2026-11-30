@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1117">
+  <title>Lumina — Поиск телефона</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="statusDot"></span>
+        <div>
+          <h1>Lumina Поиск</h1>
+          <p id="deviceSub" class="sub">Введите код доступа телефона</p>
+        </div>
+      </div>
+      <button id="logoutBtn" class="btn btn-ghost" hidden>Сменить код</button>
+    </header>
+
+    <section id="loginCard" class="card login-card">
+      <h2>Доступ к телефону</h2>
+      <p class="muted">Введите код из настроек <strong>LuminaMobile</strong> на телефоне или откройте полную ссылку с ключом.</p>
+      <form id="loginForm" class="login-form">
+        <input id="codeInput" type="password" placeholder="Код доступа (от 4 символов)" autocomplete="off" required minlength="4">
+        <button type="submit" class="btn btn-accent">Подключиться</button>
+      </form>
+      <p id="loginErr" class="err-note" hidden></p>
+    </section>
+
+    <section id="consoleView" class="console-grid" hidden>
+      <article class="card status-card">
+        <div class="status-row">
+          <div>
+            <div class="label">Состояние</div>
+            <div id="ringBadge" class="status-text">Готов</div>
+          </div>
+          <div class="meta-right">
+            <span id="batteryPill" class="pill">—%</span>
+            <span id="updatedPill" class="pill">—</span>
+          </div>
+        </div>
+        <p id="statusErr" class="err-note" hidden></p>
+      </article>
+
+      <article class="card actions-card">
+        <button id="ringStartBtn" class="btn btn-danger btn-lg">Сирена + вспышка</button>
+        <button id="ringStopBtn" class="btn btn-ok btn-lg" hidden>Выключить сирену</button>
+        <div class="action-row">
+          <button id="locateBtn" class="btn btn-accent">Найти на карте (GPS)</button>
+          <button id="audioBtn" class="btn btn-surface">Звук (5 сек)</button>
+        </div>
+        <div class="action-row">
+          <button id="photoBackBtn" class="btn btn-surface">Фото (задняя)</button>
+          <button id="photoFrontBtn" class="btn btn-surface">Фото (передняя)</button>
+        </div>
+        <p id="cmdToast" class="muted" role="status"></p>
+      </article>
+
+      <article class="card location-card">
+        <div class="card-head">
+          <h2>Геолокация</h2>
+          <span id="locMeta" class="muted">Нет данных</span>
+        </div>
+        <div id="locEmpty" class="muted">Нажмите «Найти на карте (GPS)», чтобы получить свежие координаты.</div>
+        <div id="locBody" hidden>
+          <p id="coordsText" class="coords"></p>
+          <div class="action-row">
+            <a id="gmapsLink" class="btn btn-surface link-btn" target="_blank" rel="noopener">Google Карты</a>
+            <a id="ymapsLink" class="btn btn-surface link-btn" target="_blank" rel="noopener">Яндекс Карты</a>
+          </div>
+          <iframe id="osmFrame" class="map-frame" title="Карта" loading="lazy"></iframe>
+        </div>
+      </article>
+
+      <article class="card media-card">
+        <div class="card-head">
+          <h2>Камера и звук</h2>
+          <span id="mediaMeta" class="muted">Ожидание</span>
+        </div>
+        <div id="audioWrap" class="audio-wrap" hidden>
+          <div class="label" id="audioTimeLabel">Аудиозапись</div>
+          <audio id="audioPlayer" controls class="audio-player"></audio>
+        </div>
+        <div id="photoWrap" class="photo-wrap" hidden>
+          <div class="label" id="photoLabel">Последний снимок</div>
+          <img id="photoPreview" alt="Снимок с телефона">
+        </div>
+        <p id="mediaEmpty" class="muted">Здесь появится фото с камеры и аудиозапись с микрофона телефона.</p>
+      </article>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

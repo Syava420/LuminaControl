@@ -57,6 +57,7 @@ public sealed partial class RemoteServer : IDisposable
             ["/touchpad.js"] = ("web.touchpad.js", "application/javascript; charset=utf-8"),
             ["/keyboard.js"] = ("web.keyboard.js", "application/javascript; charset=utf-8"),
             ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
+            ["/finder-settings.js"] = ("web.finder-settings.js", "application/javascript; charset=utf-8"),
             ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8"),
             ["/display.js"] = ("web.display.js", "application/javascript; charset=utf-8"),
             ["/rgb.js"] = ("web.rgb.js", "application/javascript; charset=utf-8"),
@@ -110,6 +111,7 @@ public sealed partial class RemoteServer : IDisposable
     public int ActualPort { get; private set; }
     public string? LastError { get; private set; }
     public int ConnectedClientCount => _clients.Count;
+    public Action<string, string, string>? OnFinderRegister { get; set; }
 
     public event Action? StatusChanged;
 
@@ -218,6 +220,13 @@ public sealed partial class RemoteServer : IDisposable
     public void BroadcastBrightnessState()
     {
         BroadcastEvent("state", BuildState());
+    }
+
+    public bool SendFindPhoneCommand(string cmd, string cmdId, int durationSec = 5)
+    {
+        if (_clients.IsEmpty) return false;
+        BroadcastEvent("find_phone", new { cmd, cmdId, durationSec });
+        return true;
     }
 
     private void StopInternal()
@@ -964,6 +973,16 @@ public sealed partial class RemoteServer : IDisposable
                     sender.ForceReleaseHeldButtons();
                     SystemInputController.ReleaseAllStuckInputs(out bool blocked);
                     if (blocked) NotifyInputBlocked();
+                    break;
+                }
+
+                case "finder_register":
+                {
+                    OnFinderRegister?.Invoke(
+                        GetString(root, "roomKey"),
+                        GetString(root, "accessCode"),
+                        GetString(root, "finderUrl")
+                    );
                     break;
                 }
             }

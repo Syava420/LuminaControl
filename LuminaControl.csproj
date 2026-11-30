@@ -34,6 +34,7 @@
     <EmbeddedResource Include="web\touchpad.js" />
     <EmbeddedResource Include="web\keyboard.js" />
     <EmbeddedResource Include="web\settings.js" />
+    <EmbeddedResource Include="web\finder-settings.js" />
     <EmbeddedResource Include="web\devices.js" />
     <EmbeddedResource Include="web\display.js" />
     <EmbeddedResource Include="web\rgb.js" />

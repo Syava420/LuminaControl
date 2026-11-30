@@ -28,6 +28,9 @@ public sealed class RemoteConfig
     public string DeviceId { get; set; } = string.Empty;
     public string DeviceName { get; set; } = string.Empty;
     public string PreferredAdapterId { get; set; } = string.Empty;
+    public string FinderRoomKey { get; set; } = string.Empty;
+    public string FinderAccessCode { get; set; } = string.Empty;
+    public string FinderUrl { get; set; } = string.Empty;
 }
 
 public static class RemoteSettings

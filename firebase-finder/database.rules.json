@@ -1,0 +1,14 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "phones": {
+      ".read": false,
+      ".write": false,
+      "$roomKey": {
+        ".read": true,
+        ".write": true
+      }
+    }
+  }
+}
