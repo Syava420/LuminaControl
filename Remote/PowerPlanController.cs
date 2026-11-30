@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Management;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -19,6 +20,16 @@ public static partial class PowerPlanController
 
     public static string GetProfile()
     {
+        if (TryGetLenovoSmartFanMode(out int fanMode))
+        {
+            return fanMode switch
+            {
+                1 => "quiet",
+                3 => "turbo",
+                _ => "balanced"
+            };
+        }
+
         Guid activeScheme = GetActiveSchemeGuid();
         if (activeScheme == SchemePowerSaver)
             return "quiet";
@@ -42,10 +53,23 @@ public static partial class PowerPlanController
         if (string.IsNullOrWhiteSpace(profile))
             return (false, GetProfile());
 
+        string normalized = profile.Trim().ToLowerInvariant();
+        int? lenovoMode = normalized switch
+        {
+            "quiet" => 1,
+            "balanced" => 2,
+            "turbo" => 3,
+            _ => null
+        };
+        if (lenovoMode.HasValue && TrySetLenovoSmartFanMode(lenovoMode.Value))
+        {
+            return (true, GetProfile());
+        }
+
         HashSet<Guid> installedSchemes = ReadInstalledSchemes();
         bool ok;
 
-        switch (profile.Trim().ToLowerInvariant())
+        switch (normalized)
         {
             case "quiet":
                 if (installedSchemes.Contains(SchemeBalanced))
@@ -91,6 +115,50 @@ public static partial class PowerPlanController
         }
 
         return (ok, GetProfile());
+    }
+
+    private static bool TryGetLenovoSmartFanMode(out int mode)
+    {
+        mode = 0;
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT * FROM LENOVO_GAMEZONE_DATA");
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                using (obj)
+                {
+                    using ManagementBaseObject? res = obj.InvokeMethod("GetSmartFanMode", null, null);
+                    if (res?["Data"] != null)
+                    {
+                        mode = Convert.ToInt32(res["Data"]);
+                        return mode is 1 or 2 or 3 or 255;
+                    }
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static bool TrySetLenovoSmartFanMode(int mode)
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT * FROM LENOVO_GAMEZONE_DATA");
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                using (obj)
+                {
+                    using ManagementBaseObject inParams = obj.GetMethodParameters("SetSmartFanMode");
+                    inParams["Data"] = (uint)mode;
+                    using ManagementBaseObject? res = obj.InvokeMethod("SetSmartFanMode", inParams, null);
+                    if (res?["ReturnValue"] is bool ok) return ok;
+                    return true;
+                }
+            }
+        }
+        catch { }
+        return false;
     }
 
     private static Guid GetActiveSchemeGuid()
