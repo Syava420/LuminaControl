@@ -171,8 +171,42 @@
 .wendy-room-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.wendy-circle-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e2e8f0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.16s ease, transform 0.12s ease;
+}
+.wendy-circle-btn:active { transform: scale(0.92); }
+.wendy-circle-btn.is-accent {
+  background: #4b78ff;
+  border-color: transparent;
+  color: #ffffff;
+}
+.wendy-circle-btn.is-compose {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+}
+
+.wendy-leave-btn {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .wendy-room-title {
@@ -353,12 +387,12 @@
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
 }
 
 .wendy-tg-file-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
 }
@@ -471,7 +505,7 @@
   align-items: center;
   justify-content: center;
   padding: 14px;
-  touch-action: pan-y;
+  touch-action: none;
 }
 .wendy-viewer-img {
   max-width: 100%;
@@ -509,6 +543,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  touch-action: none;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 

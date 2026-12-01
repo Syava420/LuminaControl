@@ -3,9 +3,12 @@
  * Safe no-op on external chatOnly browsers without WendyDrop bridge access.
  */
 import {
+  attachEdgeBackSwipe,
   attachMessageContextMenu,
+  attachMessageSwipe,
   attachSwipeDownClose,
   createProgressRingEl,
+  createSvgIcon,
   getFileExtBadge,
   isApkFile,
   isImageFile,
@@ -92,9 +95,9 @@ import {
           </div>
         </div>
         <div class="wendy-room-actions">
-          <button id="wendyRoomNickBtn" type="button" class="wendy-head-nick" title="Твой ник">✎</button>
-          <button id="wendyRoomClearBtn" type="button" class="btn btn-subtle btn-compact" title="Очистить историю чата">🗑</button>
-          <button id="wendyRoomDisconnectBtn" type="button" class="btn btn-danger btn-compact">Выйти</button>
+          <button id="wendyRoomNickBtn" type="button" class="wendy-circle-btn" title="Сменить свой ник" aria-label="Сменить ник"></button>
+          <button id="wendyRoomClearBtn" type="button" class="wendy-circle-btn" title="Очистить историю чата" aria-label="Очистить историю"></button>
+          <button id="wendyRoomDisconnectBtn" type="button" class="btn btn-danger wendy-leave-btn">Выйти</button>
         </div>
       </div>
       <div id="wendyRoomNickBar" class="wendy-nick-bar" hidden>
@@ -105,10 +108,10 @@ import {
       <div id="wendyRoomErrBanner" class="conn-error-banner" hidden></div>
       <div id="wendyRoomMessages" class="wendy-room-list"></div>
       <form id="wendyComposeForm" class="wendy-room-compose">
-        <button id="wendyAttachBtn" type="button" class="btn btn-surface btn-compact" aria-label="Прикрепить любой файл">📎</button>
+        <button id="wendyAttachBtn" type="button" class="wendy-circle-btn is-compose" aria-label="Прикрепить любой файл"></button>
         <input id="wendyPcFileInput" type="file" multiple hidden>
         <input id="wendyTextInput" class="wendy-compose-input" type="text" autocomplete="off" placeholder="Сообщение в WendyDrop..." aria-label="Сообщение в WendyDrop">
-        <button type="submit" class="btn btn-accent btn-compact">➤</button>
+        <button id="wendySendBtn" type="submit" class="wendy-circle-btn is-compose is-accent" aria-label="Отправить"></button>
       </form>
       <div id="wendyViewer" class="wendy-viewer" hidden>
         <div class="wendy-viewer-bar">
@@ -156,8 +159,14 @@ import {
   const disconnectBtn = $('wendyRoomDisconnectBtn');
   const composeForm = $('wendyComposeForm');
   const attachBtn = $('wendyAttachBtn');
+  const sendBtn = $('wendySendBtn');
   const pcFileInput = $('wendyPcFileInput');
   const textInput = $('wendyTextInput');
+
+  roomNickBtn?.replaceChildren(createSvgIcon('edit', 16));
+  roomClearBtn?.replaceChildren(createSvgIcon('trash', 16));
+  attachBtn?.replaceChildren(createSvgIcon('attach', 18));
+  sendBtn?.replaceChildren(createSvgIcon('send', 17));
 
   const viewer = $('wendyViewer');
   const viewerTitle = $('wendyViewerTitle');
@@ -253,6 +262,13 @@ import {
 
   attachSwipeDownClose(viewer, viewer, () => {
     if (viewer) viewer.hidden = true;
+  });
+
+  attachEdgeBackSwipe(roomShell, () => {
+    if (ctxMenu.isOpen()) { ctxMenu.close(); return; }
+    if (viewer && !viewer.hidden) { viewer.hidden = true; return; }
+    if (roomDialog.open) roomDialog.close();
+    syncPolling();
   });
 
   function formatBytes(n) {
@@ -361,7 +377,7 @@ import {
 
   function renderRoom(state) {
     if (roomTitle) roomTitle.textContent = state.targetName || 'WendyDrop';
-    if (roomNickBtn) roomNickBtn.textContent = `${state.localName || 'Я'} ✎`;
+    if (roomNickBtn) roomNickBtn.title = `Мой ник: ${state.localName || 'Я'} (нажми чтобы сменить)`;
     if (roomSub) {
       roomSub.className = 'wendy-room-sub';
       if (state.status === 'connected') {
@@ -421,6 +437,7 @@ import {
       const item = document.createElement('div');
       item.className = `wendy-msg${m.isMine ? ' is-mine' : ''}${m.type === 'file' ? ' is-file' : ''}`;
       wireLongPress(item, m);
+      attachMessageSwipe(item, () => ctxMenu.open(m));
 
       if (m.type === 'file') {
         if (m.url && isImageFile(m.filename, m.mimeType)) {
@@ -444,10 +461,10 @@ import {
         if (isBusyFile) {
           circle.appendChild(createProgressRingEl(m.progress, m.status === 'uploading' ? '↑' : '↓'));
         } else if (m.downloaded) {
-          circle.textContent = apk && isMobile ? '⚙' : '📄';
+          circle.appendChild(createSvgIcon(apk && isMobile ? 'apk' : 'doc', 19));
           circle.title = apk && isMobile ? 'Установить APK' : 'Открыть файл';
         } else {
-          circle.textContent = '↓';
+          circle.appendChild(createSvgIcon('download', 19));
           circle.title = 'Скачать файл';
         }
 

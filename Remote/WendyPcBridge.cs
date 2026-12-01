@@ -1002,6 +1002,7 @@ public sealed class WendyPcBridge : IDisposable
         if (idx >= 0)
         {
             var prev = _messages[idx];
+            if (prev.isMine) msg.isMine = true;
             if (prev.downloaded && !msg.downloaded) { msg.downloaded = true; msg.localPath = prev.localPath; }
             _messages[idx] = msg;
         }

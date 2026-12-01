@@ -1,5 +1,5 @@
 /*
- * Isolated UI helpers for WendyDrop bridge: SVG circular progress ring, gestures, and message context menu.
+ * Isolated UI helpers for WendyDrop bridge: SVG icons, progress ring, swipe gestures, and context menu.
  */
 export function isApkFile(name) {
   return /\.apk$/i.test(String(name || '').trim());
@@ -21,48 +21,217 @@ export function triggerHaptic(ms = 12) {
   } catch {}
 }
 
+export function createSvgIcon(kind, size = 18) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const add = (tag, attrs) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  };
+
+  switch (kind) {
+    case 'download':
+      add('path', { d: 'M12 4v11' });
+      add('path', { d: 'M7 11l5 5 5-5' });
+      add('path', { d: 'M5 19h14' });
+      break;
+    case 'doc':
+      add('path', { d: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z' });
+      add('path', { d: 'M14 3v5h5' });
+      break;
+    case 'apk':
+      add('rect', { x: '5', y: '8', width: '14', height: '11', rx: '3' });
+      add('path', { d: 'M8 8V6a4 4 0 0 1 8 0v2' });
+      add('path', { d: 'M12 12v4M10 14h4' });
+      break;
+    case 'attach':
+      add('path', { d: 'M21.44 11.05l-8.49 8.49a5.5 5.5 0 0 1-7.78-7.78l8.49-8.49a3.5 3.5 0 0 1 4.95 4.95l-8.49 8.49a1.5 1.5 0 0 1-2.12-2.12l7.78-7.78' });
+      break;
+    case 'send':
+      add('path', { d: 'M22 2L11 13' });
+      add('path', { d: 'M22 2L15 22l-4-9-9-4 20-7z' });
+      break;
+    case 'trash':
+      add('path', { d: 'M4 7h16' });
+      add('path', { d: 'M9 7V4h6v3' });
+      add('path', { d: 'M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13' });
+      break;
+    case 'edit':
+      add('path', { d: 'M12 20h9' });
+      add('path', { d: 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z' });
+      break;
+  }
+  return svg;
+}
+
 export function attachSwipeDownClose(handleEl, targetEl, onClose) {
   if (!handleEl || !targetEl) return;
   let startY = 0;
+  let startX = 0;
   let deltaY = 0;
-  let tracking = false;
+  let active = false;
+  let dragging = false;
 
-  handleEl.addEventListener('pointerdown', (e) => {
-    if (e.button && e.button !== 0) return;
-    startY = e.clientY;
+  const onStart = (x, y) => {
+    startX = x;
+    startY = y;
     deltaY = 0;
-    tracking = true;
-    targetEl.style.transition = 'none';
-  });
+    active = true;
+    dragging = false;
+  };
 
-  window.addEventListener('pointermove', (e) => {
-    if (!tracking) return;
-    const dy = e.clientY - startY;
-    if (dy > 0) {
-      deltaY = dy;
-      targetEl.style.transform = `translate3d(0, ${Math.min(260, dy)}px, 0)`;
-    } else {
-      deltaY = 0;
-      targetEl.style.transform = '';
+  const onMove = (x, y, prevent) => {
+    if (!active) return;
+    const dy = y - startY;
+    const dx = x - startX;
+    if (!dragging) {
+      if (dy > 10 && dy > Math.abs(dx)) {
+        dragging = true;
+        targetEl.style.transition = 'none';
+      } else if (Math.abs(dx) > 14 || dy < -12) {
+        active = false;
+        return;
+      }
     }
-  }, { passive: true });
+    if (dragging) {
+      prevent?.();
+      deltaY = Math.max(0, dy);
+      targetEl.style.transform = `translate3d(0, ${Math.min(280, deltaY)}px, 0)`;
+    }
+  };
 
-  const endDrag = () => {
-    if (!tracking) return;
-    tracking = false;
+  const onEnd = () => {
+    if (!active) return;
+    active = false;
+    if (!dragging) return;
+    dragging = false;
     targetEl.style.transition = '';
-    if (deltaY > 72) {
-      targetEl.style.transform = '';
+    targetEl.style.transform = '';
+    if (deltaY > 56) {
       triggerHaptic(10);
       onClose();
-    } else {
-      targetEl.style.transform = '';
     }
     deltaY = 0;
   };
 
-  window.addEventListener('pointerup', endDrag, { passive: true });
-  window.addEventListener('pointercancel', endDrag, { passive: true });
+  handleEl.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) onStart(e.touches[0].clientX, e.touches[0].clientY);
+  }, { passive: true });
+  handleEl.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 1) onMove(e.touches[0].clientX, e.touches[0].clientY, () => e.preventDefault());
+  }, { passive: false });
+  handleEl.addEventListener('touchend', onEnd, { passive: true });
+  handleEl.addEventListener('touchcancel', onEnd, { passive: true });
+
+  handleEl.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' || (e.button && e.button !== 0)) return;
+    onStart(e.clientX, e.clientY);
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'touch') onMove(e.clientX, e.clientY);
+  });
+  window.addEventListener('pointerup', (e) => { if (e.pointerType !== 'touch') onEnd(); });
+  window.addEventListener('pointercancel', (e) => { if (e.pointerType !== 'touch') onEnd(); });
+}
+
+export function attachMessageSwipe(msgEl, onTrigger) {
+  if (!msgEl || typeof onTrigger !== 'function') return;
+  let startX = 0;
+  let startY = 0;
+  let deltaX = 0;
+  let tracking = false;
+  let swiping = false;
+  let armed = false;
+
+  msgEl.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    deltaX = 0;
+    tracking = true;
+    swiping = false;
+    armed = false;
+  }, { passive: true });
+
+  msgEl.addEventListener('touchmove', (e) => {
+    if (!tracking || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+    if (!swiping) {
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        swiping = true;
+        msgEl.style.transition = 'none';
+      } else if (Math.abs(dy) > 12) {
+        tracking = false;
+        return;
+      }
+    }
+    if (swiping) {
+      e.preventDefault();
+      deltaX = Math.max(-54, Math.min(54, dx));
+      msgEl.style.transform = `translate3d(${deltaX}px, 0, 0)`;
+      if (!armed && Math.abs(deltaX) >= 38) {
+        armed = true;
+        triggerHaptic(12);
+      }
+    }
+  }, { passive: false });
+
+  const finish = () => {
+    if (!tracking) return;
+    tracking = false;
+    if (!swiping) return;
+    swiping = false;
+    msgEl.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)';
+    msgEl.style.transform = '';
+    if (armed) onTrigger();
+    armed = false;
+  };
+
+  msgEl.addEventListener('touchend', finish, { passive: true });
+  msgEl.addEventListener('touchcancel', finish, { passive: true });
+}
+
+export function attachEdgeBackSwipe(shellEl, onBack) {
+  if (!shellEl || typeof onBack !== 'function') return;
+  let startX = 0;
+  let startY = 0;
+  let active = false;
+
+  shellEl.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (t.clientX <= 28) {
+      startX = t.clientX;
+      startY = t.clientY;
+      active = true;
+    } else {
+      active = false;
+    }
+  }, { passive: true });
+
+  shellEl.addEventListener('touchend', (e) => {
+    if (!active || !e.changedTouches.length) return;
+    active = false;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - startX;
+    const dy = Math.abs(t.clientY - startY);
+    if (dx > 72 && dy < 60) {
+      triggerHaptic(10);
+      onBack();
+    }
+  }, { passive: true });
 }
 
 export function createProgressRingEl(percent, labelText) {
