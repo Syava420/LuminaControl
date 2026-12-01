@@ -437,8 +437,10 @@ import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile 
     renderRoom(state);
 
     const isBusy = state.status === 'connecting' || state.status === 'connected' || state.status === 'reconnecting';
-    if (isBusy && prevStatus === 'idle' && !roomDialog.open) {
+    if (isBusy && (prevStatus === 'idle' || prevStatus === 'error') && !roomDialog.open) {
       if (connDialog?.open) connDialog.close();
+      const pcConnDlg = document.getElementById('wendyPcConnDialog');
+      if (pcConnDlg?.open) pcConnDlg.close();
       roomDialog.showModal();
     }
     prevStatus = state.status;
@@ -446,7 +448,8 @@ import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile 
 
   function syncPolling() {
     if (native) return;
-    const needed = Boolean(connDialog?.open || roomDialog.open);
+    const pcConnDlg = document.getElementById('wendyPcConnDialog');
+    const needed = Boolean(connDialog?.open || roomDialog.open || pcConnDlg?.open);
     if (needed && !pollTimer) {
       pollTimer = setInterval(() => adapter.refreshState(), 900);
     } else if (!needed && pollTimer) {
@@ -509,15 +512,51 @@ import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile 
     if (await adapter.sendText(msg)) textInput.value = '';
   });
 
+  async function uploadPcFiles(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean);
+    for (const file of files) {
+      try {
+        const res = await fetch(`/api/wendy/upload${authQuery()}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Filename': encodeURIComponent(file.name || 'file.bin')
+          },
+          body: file
+        });
+        if (!res.ok && roomErrBanner) {
+          roomErrBanner.hidden = false;
+          roomErrBanner.textContent = `Не удалось отправить ${file.name} (HTTP ${res.status})`;
+        }
+      } catch (err) {
+        if (roomErrBanner) {
+          roomErrBanner.hidden = false;
+          roomErrBanner.textContent = `Ошибка отправки ${file.name}: ${err?.message || 'сбой сети'}`;
+        }
+      }
+      await adapter.refreshState();
+    }
+  }
+
   attachBtn?.addEventListener('click', () => adapter.pickAndSendFiles());
   pcFileInput?.addEventListener('change', async () => {
     const files = Array.from(pcFileInput.files || []);
     pcFileInput.value = '';
-    for (const file of files) {
-      const fd = new FormData();
-      fd.append('file', file, file.name);
-      await fetch(`/api/wendy/upload${authQuery()}`, { method: 'POST', body: fd }).catch(() => {});
-      await adapter.refreshState();
+    await uploadPcFiles(files);
+  });
+
+  roomShell?.addEventListener('dragover', (e) => { e.preventDefault(); });
+  roomShell?.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    if (e.dataTransfer?.files?.length) {
+      await uploadPcFiles(e.dataTransfer.files);
+    }
+  });
+  textInput?.addEventListener('paste', async (e) => {
+    const files = e.clipboardData?.files;
+    if (files && files.length > 0) {
+      e.preventDefault();
+      await uploadPcFiles(files);
     }
   });
 

@@ -66,7 +66,7 @@ public sealed partial class RemoteServer
             await HttpHelper.WriteResponseAsync(stream, 403, "Forbidden", "application/json; charset=utf-8", "{\"error\":\"forbidden\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
             return;
         }
-        if (req.ContentLength <= 0)
+        if (req.ContentLength < 0)
         {
             await HttpHelper.WriteJsonAsync(stream, 400, "Bad Request", new { error = "empty_upload" }, ct).ConfigureAwait(false);
             return;

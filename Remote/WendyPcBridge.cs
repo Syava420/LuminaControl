@@ -62,6 +62,8 @@ public sealed class WendyPcBridge : IDisposable
 
     private ClientWebSocket? _ws;
     private CancellationTokenSource? _wsCts;
+    private readonly SemaphoreSlim _wsSendLock = new(1, 1);
+    private int _connectGeneration;
     private string _targetIp = "";
     private int _targetPort;
     private string _targetPin = "";
@@ -168,6 +170,7 @@ public sealed class WendyPcBridge : IDisposable
         string cleanName = string.IsNullOrWhiteSpace(name) ? $"WendyDrop ({cleanIp})" : name.Trim();
 
         CloseWsOnly();
+        int gen = Interlocked.Increment(ref _connectGeneration);
         _manualDisconnect = false;
         _reconnectAttempt = 0;
         _targetIp = cleanIp;
@@ -188,7 +191,7 @@ public sealed class WendyPcBridge : IDisposable
         }
 
         NotifyChanged();
-        _ = ConnectWsLoopAsync();
+        _ = ConnectWsLoopAsync(gen);
     }
 
     public async Task ConnectByPinAsync(string pin)
@@ -206,11 +209,33 @@ public sealed class WendyPcBridge : IDisposable
         TouchDiscovery();
 
         WendyPeerDto? match = _peers.Values.FirstOrDefault(p => p.pin == clean);
-        for (int i = 0; i < 10 && match == null; i++)
+        for (int i = 0; i < 12 && match == null; i++)
         {
-            await Task.Delay(120).ConfigureAwait(false);
+            await Task.Delay(150).ConfigureAwait(false);
             match = _peers.Values.FirstOrDefault(p => p.pin == clean);
         }
+
+        // If peers omit PIN in UDP beacon for privacy, try discovered peers directly with the entered PIN.
+        if (match == null)
+        {
+            var candidates = _peers.Values.Where(p => string.IsNullOrEmpty(p.pin)).ToList();
+            if (candidates.Count == 1)
+            {
+                match = candidates[0];
+            }
+            else if (candidates.Count > 1)
+            {
+                foreach (var c in candidates)
+                {
+                    if (await ProbeWsPinAsync(c.ip, c.port, clean).ConfigureAwait(false))
+                    {
+                        match = c;
+                        break;
+                    }
+                }
+            }
+        }
+
         if (match == null)
         {
             _status = "error";
@@ -224,6 +249,7 @@ public sealed class WendyPcBridge : IDisposable
     public void Disconnect()
     {
         _manualDisconnect = true;
+        Interlocked.Increment(ref _connectGeneration);
         _reconnectAttempt = 0;
         lock (_sync) { _pendingTexts.Clear(); PersistLocked(); }
         CloseWsOnly();
@@ -269,7 +295,8 @@ public sealed class WendyPcBridge : IDisposable
             _status = "reconnecting";
             _error = "";
             NotifyChanged();
-            _ = ConnectWsLoopAsync();
+            int gen = Volatile.Read(ref _connectGeneration);
+            _ = ConnectWsLoopAsync(gen);
         }
         else
         {
@@ -356,7 +383,14 @@ public sealed class WendyPcBridge : IDisposable
             });
             var streamContent = new StreamContent(progressStream, 65536);
             streamContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-            form.Add(streamContent, "file", safeName);
+            if (sizeBytes >= 0) streamContent.Headers.ContentLength = sizeBytes;
+            streamContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
+            {
+                Name = "\"file\"",
+                FileName = $"\"{BuildAsciiFileName(safeName)}\"",
+                FileNameStar = safeName
+            };
+            form.Add(streamContent);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/upload?filename={Uri.EscapeDataString(safeName)}");
             req.Headers.Add("X-Filename", Uri.EscapeDataString(safeName));
@@ -586,11 +620,30 @@ public sealed class WendyPcBridge : IDisposable
         catch { }
     }
 
-    private async Task ConnectWsLoopAsync()
+    private async Task<bool> ProbeWsPinAsync(string ip, int port, string pin)
+    {
+        try
+        {
+            using var ws = new ClientWebSocket();
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(2200));
+            string url = $"ws://{ip}:{port}/ws?pin={Uri.EscapeDataString(pin)}&name={Uri.EscapeDataString(_nickname)}";
+            await ws.ConnectAsync(new Uri(url), cts.Token).ConfigureAwait(false);
+            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "probe", CancellationToken.None).ConfigureAwait(false);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task ConnectWsLoopAsync(int generation)
     {
         var cts = new CancellationTokenSource();
         _wsCts = cts;
         var ct = cts.Token;
+        bool wasConnected = false;
+        string lastConnectErr = "";
 
         try
         {
@@ -598,8 +651,16 @@ public sealed class WendyPcBridge : IDisposable
             ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
             _ws = ws;
             string wsUrl = $"ws://{_targetIp}:{_targetPort}/ws?pin={Uri.EscapeDataString(_targetPin)}&name={Uri.EscapeDataString(_nickname)}";
-            await ws.ConnectAsync(new Uri(wsUrl), ct).ConfigureAwait(false);
+            using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                connectCts.CancelAfter(TimeSpan.FromSeconds(5));
+                await ws.ConnectAsync(new Uri(wsUrl), connectCts.Token).ConfigureAwait(false);
+            }
 
+            if (generation != Volatile.Read(ref _connectGeneration) || ct.IsCancellationRequested)
+                return;
+
+            wasConnected = true;
             _reconnectAttempt = 0;
             _status = "connected";
             _error = "";
@@ -610,10 +671,15 @@ public sealed class WendyPcBridge : IDisposable
 
             byte[] buf = new byte[64 * 1024];
             var ms = new MemoryStream();
-            while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+            while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested && generation == Volatile.Read(ref _connectGeneration))
             {
                 var res = await ws.ReceiveAsync(buf, ct).ConfigureAwait(false);
-                if (res.MessageType == WebSocketMessageType.Close) break;
+                if (res.MessageType == WebSocketMessageType.Close)
+                {
+                    if (!string.IsNullOrWhiteSpace(res.CloseStatusDescription))
+                        lastConnectErr = res.CloseStatusDescription;
+                    break;
+                }
                 ms.Write(buf, 0, res.Count);
                 if (res.EndOfMessage)
                 {
@@ -625,33 +691,48 @@ public sealed class WendyPcBridge : IDisposable
         }
         catch (Exception ex)
         {
-            if (!_manualDisconnect && !ct.IsCancellationRequested)
+            if (!_manualDisconnect && !ct.IsCancellationRequested && generation == Volatile.Read(ref _connectGeneration))
             {
-                if (ex.Message.Contains("403"))
+                Logger.Log($"WendyPcBridge: WS connect/loop error ({_targetIp}:{_targetPort}): {ex.Message}");
+                if (ex.Message.Contains("403") || ex.Message.Contains("401"))
                 {
                     _status = "error";
-                    _error = "Неверный PIN-код";
+                    _error = "Неверный PIN-код или доступ отклонен устройством";
                     NotifyChanged();
                     return;
                 }
+                lastConnectErr = ex is OperationCanceledException
+                    ? $"Таймаут подключения к {_targetIp}:{_targetPort}"
+                    : ex.Message;
             }
         }
 
-        if (!_manualDisconnect && !string.IsNullOrEmpty(_targetIp) && !ct.IsCancellationRequested)
+        if (!_manualDisconnect && !string.IsNullOrEmpty(_targetIp) && !ct.IsCancellationRequested && generation == Volatile.Read(ref _connectGeneration))
         {
+            int maxAttempts = wasConnected ? 6 : 3;
             int attempt = Interlocked.Increment(ref _reconnectAttempt);
-            if (attempt <= 6)
+            if (attempt <= maxAttempts)
             {
                 _status = "reconnecting";
                 _error = "";
                 NotifyChanged();
-                await Task.Delay(Math.Min(3500, 700 * attempt)).ConfigureAwait(false);
-                if (!_manualDisconnect && !string.IsNullOrEmpty(_targetIp)) _ = ConnectWsLoopAsync();
+                try
+                {
+                    await Task.Delay(Math.Min(3000, 600 * attempt), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                if (!_manualDisconnect && !string.IsNullOrEmpty(_targetIp) && !ct.IsCancellationRequested && generation == Volatile.Read(ref _connectGeneration))
+                    _ = ConnectWsLoopAsync(generation);
             }
             else
             {
                 _status = "error";
-                _error = "Соединение с WendyDrop потеряно";
+                _error = string.IsNullOrWhiteSpace(lastConnectErr)
+                    ? $"Не удалось подключиться к {_targetIp}:{_targetPort}"
+                    : $"Нет связи с {_targetIp}:{_targetPort} ({lastConnectErr})";
                 NotifyChanged();
             }
         }
@@ -678,12 +759,18 @@ public sealed class WendyPcBridge : IDisposable
     {
         var ws = _ws;
         if (ws == null || ws.State != WebSocketState.Open) return;
+        await _wsSendLock.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (ws.State != WebSocketState.Open) return;
             byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload));
             await ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
         }
         catch { }
+        finally
+        {
+            _wsSendLock.Release();
+        }
     }
 
     private void HandleWsIncoming(string raw)
@@ -832,7 +919,7 @@ public sealed class WendyPcBridge : IDisposable
         bool changed = false;
         foreach (var kv in _peers)
         {
-            if (nowMs - kv.Value.lastSeenMs > 7000)
+            if (nowMs - kv.Value.lastSeenMs > 15000)
             {
                 if (_peers.TryRemove(kv.Key, out _)) changed = true;
             }
@@ -897,6 +984,17 @@ public sealed class WendyPcBridge : IDisposable
     private static string SanitizeFileName(string raw) =>
         string.IsNullOrWhiteSpace(raw) ? "file" : Regex.Replace(raw.Trim(), @"[\\/:*?""<>|]", "_");
 
+    private static string BuildAsciiFileName(string name)
+    {
+        var sb = new StringBuilder(name.Length);
+        foreach (char c in name)
+        {
+            sb.Append(c is >= (char)0x20 and <= (char)0x7E && c != '"' && c != '\\' ? c : '_');
+        }
+        string clean = sb.ToString().Trim();
+        return string.IsNullOrEmpty(clean) ? "file.bin" : clean;
+    }
+
     private static string GuessMime(string name)
     {
         return Path.GetExtension(name).ToLowerInvariant() switch
@@ -906,6 +1004,21 @@ public sealed class WendyPcBridge : IDisposable
             ".gif" => "image/gif",
             ".webp" => "image/webp",
             ".bmp" => "image/bmp",
+            ".svg" => "image/svg+xml",
+            ".mp4" => "video/mp4",
+            ".webm" => "video/webm",
+            ".mov" => "video/quicktime",
+            ".mkv" => "video/x-matroska",
+            ".mp3" => "audio/mpeg",
+            ".wav" => "audio/wav",
+            ".ogg" => "audio/ogg",
+            ".m4a" => "audio/mp4",
+            ".pdf" => "application/pdf",
+            ".txt" or ".log" => "text/plain; charset=utf-8",
+            ".json" => "application/json",
+            ".zip" => "application/zip",
+            ".7z" => "application/x-7z-compressed",
+            ".rar" => "application/vnd.rar",
             ".apk" => "application/vnd.android.package-archive",
             _ => "application/octet-stream"
         };

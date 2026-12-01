@@ -199,4 +199,43 @@ public static class Styles
         cb.Checked += (s, e) => updateSwitch();
         cb.Unchecked += (s, e) => updateSwitch();
     }
+
+    public static void StyleDarkScrollViewer(ScrollViewer sv)
+    {
+        const string xaml = @"
+<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+       TargetType='{x:Type ScrollBar}'>
+  <Setter Property='Width' Value='6'/>
+  <Setter Property='MinWidth' Value='6'/>
+  <Setter Property='Background' Value='Transparent'/>
+  <Setter Property='Template'>
+    <Setter.Value>
+      <ControlTemplate TargetType='{x:Type ScrollBar}'>
+        <Grid Background='Transparent'>
+          <Track x:Name='PART_Track' IsDirectionReversed='True'>
+            <Track.DecreaseRepeatButton>
+              <RepeatButton Command='ScrollBar.PageUpCommand' Opacity='0' IsHitTestVisible='False'/>
+            </Track.DecreaseRepeatButton>
+            <Track.Thumb>
+              <Thumb>
+                <Thumb.Template>
+                  <ControlTemplate TargetType='{x:Type Thumb}'>
+                    <Border Background='#3B424E' CornerRadius='3'/>
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+            <Track.IncreaseRepeatButton>
+              <RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0' IsHitTestVisible='False'/>
+            </Track.IncreaseRepeatButton>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter.Value>
+  </Setter>
+</Style>";
+        sv.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] =
+            (Style)System.Windows.Markup.XamlReader.Parse(xaml);
+    }
 }

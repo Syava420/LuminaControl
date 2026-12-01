@@ -3,6 +3,7 @@ import { getDatabase, ref, onValue, set, off } from 'https://www.gstatic.com/fir
 
 const DB_URL = 'https://luminacontrol-find-default-rtdb.firebaseio.com';
 const STORAGE_CODE_KEY = 'lumina_finder_access_code_v1';
+const STORAGE_DEVICES_KEY = 'lumina_finder_devices_v1';
 
 const app = initializeApp({ databaseURL: DB_URL });
 const db = getDatabase(app);
@@ -10,12 +11,18 @@ const db = getDatabase(app);
 const el = (id) => document.getElementById(id);
 const statusDot = el('statusDot');
 const deviceSub = el('deviceSub');
-const logoutBtn = el('logoutBtn');
+const switchDeviceBtn = el('switchDeviceBtn');
 const loginCard = el('loginCard');
 const consoleView = el('consoleView');
 const loginForm = el('loginForm');
 const codeInput = el('codeInput');
+const toggleCodeVisBtn = el('toggleCodeVisBtn');
+const cancelSwitchBtn = el('cancelSwitchBtn');
 const loginErr = el('loginErr');
+const savedDevicesWrap = el('savedDevicesWrap');
+const savedDevicesList = el('savedDevicesList');
+
+const deviceTitle = el('deviceTitle');
 const ringBadge = el('ringBadge');
 const batteryPill = el('batteryPill');
 const updatedPill = el('updatedPill');
@@ -26,6 +33,8 @@ const ringStopBtn = el('ringStopBtn');
 
 let activeRoomRef = null;
 let currentRoomKey = '';
+let currentCode = '';
+let lastCoordsStr = '';
 
 async function computeRoomKey(accessCode) {
   const bytes = new TextEncoder().encode(`lumina-find:${accessCode.trim()}`);
@@ -36,23 +45,96 @@ async function computeRoomKey(accessCode) {
     .slice(0, 32);
 }
 
+function loadSavedDevices() {
+  try {
+    const raw = localStorage.getItem(STORAGE_DEVICES_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((d) => d && typeof d.code === 'string' && d.code.length >= 4) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDeviceEntry(code, name) {
+  const clean = (code || '').trim();
+  if (clean.length < 4) return;
+  const list = loadSavedDevices().filter((d) => d.code !== clean);
+  list.unshift({ code: clean, name: (name || 'Привязанный телефон').trim(), lastUsedMs: Date.now() });
+  try {
+    localStorage.setItem(STORAGE_DEVICES_KEY, JSON.stringify(list.slice(0, 8)));
+    localStorage.setItem(STORAGE_CODE_KEY, clean);
+  } catch {}
+  renderSavedDevices();
+}
+
+function removeSavedDevice(code) {
+  const next = loadSavedDevices().filter((d) => d.code !== code);
+  try {
+    localStorage.setItem(STORAGE_DEVICES_KEY, JSON.stringify(next));
+    if (localStorage.getItem(STORAGE_CODE_KEY) === code) {
+      if (next.length > 0) localStorage.setItem(STORAGE_CODE_KEY, next[0].code);
+      else localStorage.removeItem(STORAGE_CODE_KEY);
+    }
+  } catch {}
+  renderSavedDevices();
+}
+
+function renderSavedDevices() {
+  const list = loadSavedDevices();
+  if (!savedDevicesWrap || !savedDevicesList) return;
+  if (!list.length) {
+    savedDevicesWrap.hidden = true;
+    savedDevicesList.replaceChildren();
+    return;
+  }
+  savedDevicesWrap.hidden = false;
+  savedDevicesList.replaceChildren(...list.map((dev) => {
+    const row = document.createElement('div');
+    row.className = 'saved-item';
+
+    const main = document.createElement('div');
+    main.className = 'saved-item-main';
+    const nm = document.createElement('div');
+    nm.className = 'saved-item-name';
+    nm.textContent = dev.name || 'Телефон';
+    const cd = document.createElement('div');
+    cd.className = 'saved-item-code';
+    cd.textContent = `Код ••••${dev.code.slice(-2)}`;
+    main.append(nm, cd);
+
+    const btns = document.createElement('div');
+    btns.className = 'saved-item-btns';
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn btn-accent btn-sm';
+    openBtn.textContent = 'Открыть';
+    openBtn.addEventListener('click', () => connectWithCode(dev.code));
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-ghost btn-sm';
+    delBtn.textContent = '✕';
+    delBtn.setAttribute('aria-label', 'Удалить сохранённое устройство');
+    delBtn.addEventListener('click', () => removeSavedDevice(dev.code));
+
+    btns.append(openBtn, delBtn);
+    row.append(main, btns);
+    return row;
+  }));
+}
+
 function fmtTime(ms) {
   if (!ms) return '—';
   return new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-function disconnectRoom() {
-  if (activeRoomRef) {
-    off(activeRoomRef);
-    activeRoomRef = null;
-  }
-  currentRoomKey = '';
-  localStorage.removeItem(STORAGE_CODE_KEY);
-  consoleView.hidden = true;
+function showPairingScreen(allowBack = false) {
   loginCard.hidden = false;
-  logoutBtn.hidden = true;
-  statusDot.className = 'dot';
-  deviceSub.textContent = 'Введите код доступа телефона';
+  consoleView.hidden = true;
+  switchDeviceBtn.hidden = true;
+  cancelSwitchBtn.hidden = !allowBack;
+  renderSavedDevices();
 }
 
 function renderSnapshot(data) {
@@ -63,16 +145,19 @@ function renderSnapshot(data) {
   const audio = data?.audio || null;
 
   const devName = status.deviceName || info.deviceName || 'Телефон';
-  deviceSub.textContent = info.online ? `${devName} · в сети` : devName;
+  if (currentCode) saveDeviceEntry(currentCode, devName);
+
+  deviceTitle.textContent = devName;
+  deviceSub.textContent = info.online ? `${devName} · в сети` : `${devName} · привязан`;
 
   const ringing = Boolean(status.ringing);
   statusDot.className = ringing ? 'dot is-ringing' : (info.online ? 'dot is-online' : 'dot');
-  ringBadge.textContent = ringing ? 'Сирена + вспышка активны!' : 'Готов к поиску';
+  ringBadge.textContent = ringing ? 'Сирена и вспышка активны' : (info.online ? 'В сети · готов к поиску' : 'Ожидание отклика устройства');
   ringStartBtn.hidden = ringing;
   ringStopBtn.hidden = !ringing;
 
   const batt = status.batteryPct ?? loc?.batteryPct ?? -1;
-  batteryPill.textContent = batt >= 0 ? `🔋 ${batt}%` : '🔋 —';
+  batteryPill.textContent = batt >= 0 ? `${batt}% заряда` : '—%';
   updatedPill.textContent = fmtTime(status.updatedAtMs || info.updatedAtMs);
 
   const errText = status.lastError || '';
@@ -85,11 +170,15 @@ function renderSnapshot(data) {
     el('locMeta').textContent = `±${Math.round(loc.accuracyM || 0)} м · ${fmtTime(loc.timestampMs)}`;
     const lat = Number(loc.lat).toFixed(6);
     const lng = Number(loc.lng).toFixed(6);
-    el('coordsText').textContent = `${lat}, ${lng}`;
+    lastCoordsStr = `${lat}, ${lng}`;
+    el('coordsText').textContent = lastCoordsStr;
     el('gmapsLink').href = `https://maps.google.com/?q=${lat},${lng}`;
     el('ymapsLink').href = `https://yandex.ru/maps/?pt=${lng},${lat}&z=17&l=map`;
     const d = 0.004;
-    el('osmFrame').src = `https://www.openstreetmap.org/export/embed.html?bbox=${Number(lng)-d},${Number(lat)-d},${Number(lng)+d},${Number(lat)+d}&layer=mapnik&marker=${lat},${lng}`;
+    const nextMapUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${Number(lng)-d},${Number(lat)-d},${Number(lng)+d},${Number(lat)+d}&layer=mapnik&marker=${lat},${lng}`;
+    if (el('osmFrame').src !== nextMapUrl) {
+      el('osmFrame').src = nextMapUrl;
+    }
   } else if (loc && loc.error) {
     el('locMeta').textContent = fmtTime(loc.timestampMs);
     el('locEmpty').hidden = false;
@@ -125,7 +214,8 @@ async function connectWithCode(rawCode) {
     return;
   }
   loginErr.hidden = true;
-  localStorage.setItem(STORAGE_CODE_KEY, code);
+  currentCode = code;
+  saveDeviceEntry(code, 'Телефон');
   currentRoomKey = await computeRoomKey(code);
 
   if (activeRoomRef) off(activeRoomRef);
@@ -133,8 +223,8 @@ async function connectWithCode(rawCode) {
 
   loginCard.hidden = true;
   consoleView.hidden = false;
-  logoutBtn.hidden = false;
-  cmdToast.textContent = 'Подключено к комнате устройства.';
+  switchDeviceBtn.hidden = false;
+  cmdToast.textContent = 'Подключено';
 
   onValue(activeRoomRef, (snap) => {
     renderSnapshot(snap.val());
@@ -147,7 +237,7 @@ async function connectWithCode(rawCode) {
 async function sendCommand(type, extra = {}) {
   if (!currentRoomKey) return;
   const cmdId = `web_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  cmdToast.textContent = `Отправлена команда: ${type}...`;
+  cmdToast.textContent = 'Отправка…';
   try {
     await set(ref(db, `phones/${currentRoomKey}/command`), {
       type,
@@ -155,18 +245,43 @@ async function sendCommand(type, extra = {}) {
       createdAtMs: Date.now(),
       ...extra
     });
-    cmdToast.textContent = `Команда «${type}» отправлена.`;
+    cmdToast.textContent = 'Команда доставлена';
   } catch (err) {
-    cmdToast.textContent = `Не удалось отправить: ${err?.message || err}`;
+    cmdToast.textContent = `Ошибка: ${err?.message || err}`;
   }
 }
+
+toggleCodeVisBtn?.addEventListener('click', () => {
+  const isPass = codeInput.type === 'password';
+  codeInput.type = isPass ? 'text' : 'password';
+  toggleCodeVisBtn.textContent = isPass ? 'Скрыть' : 'Показать';
+});
 
 loginForm.addEventListener('submit', (e) => {
   e.preventDefault();
   connectWithCode(codeInput.value);
 });
 
-logoutBtn.addEventListener('click', disconnectRoom);
+switchDeviceBtn.addEventListener('click', () => {
+  showPairingScreen(Boolean(currentRoomKey));
+});
+
+cancelSwitchBtn.addEventListener('click', () => {
+  if (currentRoomKey) {
+    loginCard.hidden = true;
+    consoleView.hidden = false;
+    switchDeviceBtn.hidden = false;
+  }
+});
+
+el('copyCoordsBtn')?.addEventListener('click', async () => {
+  if (!lastCoordsStr) return;
+  try {
+    await navigator.clipboard.writeText(lastCoordsStr);
+    cmdToast.textContent = 'Координаты скопированы';
+  } catch {}
+});
+
 ringStartBtn.addEventListener('click', () => sendCommand('ring_start'));
 ringStopBtn.addEventListener('click', () => sendCommand('ring_stop'));
 el('locateBtn').addEventListener('click', () => sendCommand('locate'));
@@ -174,9 +289,15 @@ el('photoBackBtn').addEventListener('click', () => sendCommand('photo_back'));
 el('photoFrontBtn').addEventListener('click', () => sendCommand('photo_front'));
 el('audioBtn').addEventListener('click', () => sendCommand('audio', { durationSec: 5 }));
 
-// Auto-connect from URL hash `#k=...` or saved code.
+// Auto-connect from URL hash `#k=...` or saved device without prompting again.
 const hashMatch = location.hash.match(/k=([^&]+)/);
-const initialCode = hashMatch ? decodeURIComponent(hashMatch[1]) : (localStorage.getItem(STORAGE_CODE_KEY) || '');
+const savedList = loadSavedDevices();
+const initialCode = hashMatch
+  ? decodeURIComponent(hashMatch[1])
+  : (localStorage.getItem(STORAGE_CODE_KEY) || savedList[0]?.code || '');
+
 if (initialCode.length >= 4) {
   connectWithCode(initialCode);
+} else {
+  showPairingScreen(false);
 }

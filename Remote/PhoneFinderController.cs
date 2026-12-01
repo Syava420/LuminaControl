@@ -11,6 +11,7 @@ public sealed class PhoneFinderStatus
 {
     public bool HasRoom { get; init; }
     public string DeviceName { get; init; } = "Телефон";
+    public bool Online { get; init; }
     public bool Ringing { get; init; }
     public int BatteryPct { get; init; } = -1;
     public bool HasLocation { get; init; }
@@ -139,6 +140,7 @@ public sealed class PhoneFinderController : IDisposable
             using var doc = JsonDocument.Parse(raw);
             var root = doc.RootElement;
             string devName = "Телефон";
+            bool online = false;
             bool ringing = false;
             int batt = -1;
             long updated = 0;
@@ -147,6 +149,7 @@ public sealed class PhoneFinderController : IDisposable
             if (root.TryGetProperty("info", out var infoEl) && infoEl.ValueKind == JsonValueKind.Object)
             {
                 if (infoEl.TryGetProperty("deviceName", out var dn)) devName = dn.GetString() ?? devName;
+                if (infoEl.TryGetProperty("online", out var onl) && onl.ValueKind is JsonValueKind.True or JsonValueKind.False) online = onl.GetBoolean();
                 if (infoEl.TryGetProperty("updatedAtMs", out var u) && u.TryGetInt64(out long uv)) updated = uv;
             }
             if (root.TryGetProperty("status", out var stEl) && stEl.ValueKind == JsonValueKind.Object)
@@ -176,6 +179,7 @@ public sealed class PhoneFinderController : IDisposable
             {
                 HasRoom = true,
                 DeviceName = devName,
+                Online = online,
                 Ringing = ringing,
                 BatteryPct = batt,
                 HasLocation = hasLoc,

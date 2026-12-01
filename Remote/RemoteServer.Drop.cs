@@ -26,7 +26,7 @@ public sealed partial class RemoteServer
             return;
         }
 
-        if (req.ContentLength <= 0)
+        if (req.ContentLength < 0)
         {
             await HttpHelper.WriteJsonAsync(stream, 400, "Bad Request", new { error = "empty_upload" }, ct).ConfigureAwait(false);
             return;

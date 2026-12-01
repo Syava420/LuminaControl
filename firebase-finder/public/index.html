@@ -3,93 +3,151 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0e1117">
-  <title>Lumina — Поиск телефона</title>
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0c10">
+  <title>Lumina Локатор — Поиск устройства</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="shell">
     <header class="topbar">
       <div class="brand">
-        <span class="dot" id="statusDot"></span>
-        <div>
-          <h1>Lumina Поиск</h1>
-          <p id="deviceSub" class="sub">Введите код доступа телефона</p>
+        <span class="locator-glyph" aria-hidden="true">
+          <span class="dot" id="statusDot"></span>
+        </span>
+        <div class="brand-meta">
+          <h1>Lumina Локатор</h1>
+          <p id="deviceSub" class="sub">Однократная привязка устройства</p>
         </div>
       </div>
-      <button id="logoutBtn" class="btn btn-ghost" hidden>Сменить код</button>
+      <div class="topbar-actions">
+        <button id="switchDeviceBtn" type="button" class="btn btn-ghost" hidden>Сменить устройство</button>
+      </div>
     </header>
 
-    <section id="loginCard" class="card login-card">
-      <h2>Доступ к телефону</h2>
-      <p class="muted">Введите код из настроек <strong>LuminaMobile</strong> на телефоне или откройте полную ссылку с ключом.</p>
+    <section id="loginCard" class="card login-card" hidden>
+      <div class="login-hero">
+        <div class="login-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 3v2M12 19v2M3 12h2M19 12h2" />
+          </svg>
+        </div>
+        <div>
+          <h2>Привязать устройство</h2>
+          <p class="muted">Введите код доступа из <strong>LuminaMobile</strong> один раз — браузер запомнит его и больше не будет спрашивать.</p>
+        </div>
+      </div>
+
       <form id="loginForm" class="login-form">
-        <input id="codeInput" type="password" placeholder="Код доступа (от 4 символов)" autocomplete="off" required minlength="4">
-        <button type="submit" class="btn btn-accent">Подключиться</button>
+        <div class="input-wrap">
+          <input id="codeInput" type="password" placeholder="Код доступа (от 4 символов)" autocomplete="off" required minlength="4">
+          <button id="toggleCodeVisBtn" type="button" class="eye-btn" aria-label="Показать код">Показать</button>
+        </div>
+        <div class="login-actions">
+          <button type="submit" class="btn btn-accent">Подключиться</button>
+          <button id="cancelSwitchBtn" type="button" class="btn btn-surface" hidden>Назад</button>
+        </div>
       </form>
+
+      <div id="savedDevicesWrap" class="saved-devices" hidden>
+        <div class="label">Сохранённые устройства</div>
+        <div id="savedDevicesList" class="saved-list"></div>
+      </div>
+
       <p id="loginErr" class="err-note" hidden></p>
     </section>
 
     <section id="consoleView" class="console-grid" hidden>
-      <article class="card status-card">
-        <div class="status-row">
-          <div>
-            <div class="label">Состояние</div>
-            <div id="ringBadge" class="status-text">Готов</div>
+      <div class="col-main">
+        <article class="card device-card">
+          <div class="device-head">
+            <div class="device-title-wrap">
+              <div class="label">Устройство</div>
+              <h2 id="deviceTitle" class="device-title">Телефон</h2>
+              <div id="ringBadge" class="status-line">Проверка состояния…</div>
+            </div>
+            <div class="meta-pills">
+              <span id="batteryPill" class="pill pill-batt" title="Заряд батареи">—%</span>
+              <span id="updatedPill" class="pill" title="Последний отклик">—</span>
+            </div>
           </div>
-          <div class="meta-right">
-            <span id="batteryPill" class="pill">—%</span>
-            <span id="updatedPill" class="pill">—</span>
+          <p id="statusErr" class="err-note" hidden></p>
+        </article>
+
+        <article class="card actions-card">
+          <div class="card-head">
+            <h2>Управление</h2>
+            <span id="cmdToast" class="toast-inline" role="status">Готово</span>
           </div>
-        </div>
-        <p id="statusErr" class="err-note" hidden></p>
-      </article>
 
-      <article class="card actions-card">
-        <button id="ringStartBtn" class="btn btn-danger btn-lg">Сирена + вспышка</button>
-        <button id="ringStopBtn" class="btn btn-ok btn-lg" hidden>Выключить сирену</button>
-        <div class="action-row">
-          <button id="locateBtn" class="btn btn-accent">Найти на карте (GPS)</button>
-          <button id="audioBtn" class="btn btn-surface">Звук (5 сек)</button>
-        </div>
-        <div class="action-row">
-          <button id="photoBackBtn" class="btn btn-surface">Фото (задняя)</button>
-          <button id="photoFrontBtn" class="btn btn-surface">Фото (передняя)</button>
-        </div>
-        <p id="cmdToast" class="muted" role="status"></p>
-      </article>
+          <button id="ringStartBtn" type="button" class="btn btn-danger btn-lg">
+            <span>Сирена и вспышка</span>
+          </button>
+          <button id="ringStopBtn" type="button" class="btn btn-ok btn-lg" hidden>
+            <span>Выключить сирену</span>
+          </button>
 
-      <article class="card location-card">
-        <div class="card-head">
-          <h2>Геолокация</h2>
-          <span id="locMeta" class="muted">Нет данных</span>
-        </div>
-        <div id="locEmpty" class="muted">Нажмите «Найти на карте (GPS)», чтобы получить свежие координаты.</div>
-        <div id="locBody" hidden>
-          <p id="coordsText" class="coords"></p>
-          <div class="action-row">
-            <a id="gmapsLink" class="btn btn-surface link-btn" target="_blank" rel="noopener">Google Карты</a>
-            <a id="ymapsLink" class="btn btn-surface link-btn" target="_blank" rel="noopener">Яндекс Карты</a>
+          <div class="action-grid">
+            <button id="locateBtn" type="button" class="btn btn-accent action-tile">
+              <span class="tile-title">Найти на карте</span>
+              <span class="tile-sub">Запросить GPS</span>
+            </button>
+            <button id="audioBtn" type="button" class="btn btn-surface action-tile">
+              <span class="tile-title">Запись звука</span>
+              <span class="tile-sub">Микрофон · 5 сек</span>
+            </button>
+            <button id="photoBackBtn" type="button" class="btn btn-surface action-tile">
+              <span class="tile-title">Фото (основная)</span>
+              <span class="tile-sub">Задняя камера</span>
+            </button>
+            <button id="photoFrontBtn" type="button" class="btn btn-surface action-tile">
+              <span class="tile-title">Фото (селфи)</span>
+              <span class="tile-sub">Передняя камера</span>
+            </button>
           </div>
-          <iframe id="osmFrame" class="map-frame" title="Карта" loading="lazy"></iframe>
-        </div>
-      </article>
+        </article>
+      </div>
 
-      <article class="card media-card">
-        <div class="card-head">
-          <h2>Камера и звук</h2>
-          <span id="mediaMeta" class="muted">Ожидание</span>
-        </div>
-        <div id="audioWrap" class="audio-wrap" hidden>
-          <div class="label" id="audioTimeLabel">Аудиозапись</div>
-          <audio id="audioPlayer" controls class="audio-player"></audio>
-        </div>
-        <div id="photoWrap" class="photo-wrap" hidden>
-          <div class="label" id="photoLabel">Последний снимок</div>
-          <img id="photoPreview" alt="Снимок с телефона">
-        </div>
-        <p id="mediaEmpty" class="muted">Здесь появится фото с камеры и аудиозапись с микрофона телефона.</p>
-      </article>
+      <div class="col-side">
+        <article class="card location-card">
+          <div class="card-head">
+            <h2>Геолокация</h2>
+            <span id="locMeta" class="pill-muted">Нет данных</span>
+          </div>
+          <div id="locEmpty" class="empty-box">
+            Нажмите «Найти на карте», чтобы увидеть точное местоположение устройства.
+          </div>
+          <div id="locBody" class="loc-body" hidden>
+            <div class="coords-row">
+              <code id="coordsText" class="coords"></code>
+              <button id="copyCoordsBtn" type="button" class="btn btn-ghost btn-sm">Копировать</button>
+            </div>
+            <iframe id="osmFrame" class="map-frame" title="Карта местоположения" loading="lazy"></iframe>
+            <div class="map-links">
+              <a id="gmapsLink" class="btn btn-surface" target="_blank" rel="noopener">Google Карты</a>
+              <a id="ymapsLink" class="btn btn-surface" target="_blank" rel="noopener">Яндекс Карты</a>
+            </div>
+          </div>
+        </article>
+
+        <article class="card media-card">
+          <div class="card-head">
+            <h2>Камера и микрофон</h2>
+            <span id="mediaMeta" class="pill-muted">Ожидание</span>
+          </div>
+          <div id="audioWrap" class="audio-wrap" hidden>
+            <div class="label" id="audioTimeLabel">Аудиозапись</div>
+            <audio id="audioPlayer" controls class="audio-player"></audio>
+          </div>
+          <div id="photoWrap" class="photo-wrap" hidden>
+            <div class="label" id="photoLabel">Последний снимок</div>
+            <img id="photoPreview" alt="Снимок с камеры телефона">
+          </div>
+          <p id="mediaEmpty" class="empty-box">Здесь появятся свежие снимки с камер и аудиозапись с микрофона.</p>
+        </article>
+      </div>
     </section>
   </main>
 

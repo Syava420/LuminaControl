@@ -19,6 +19,7 @@ namespace LuminaControl.Remote;
 public sealed class DropWindow : Window
 {
     private readonly RemoteManager _remote;
+    private readonly Action? _onOpenFinder;
     private WebView2? _webView;
     private Grid _contentHost = null!;
     private TextBlock _statusText = null!;
@@ -26,9 +27,10 @@ public sealed class DropWindow : Window
     private Window? _qrPopup;
     private bool _webInitStarted;
 
-    public DropWindow(RemoteManager remote)
+    public DropWindow(RemoteManager remote, Action? onOpenFinder = null)
     {
         _remote = remote;
+        _onOpenFinder = onOpenFinder;
 
         Title = "LuminaDrop — Чат";
         Width = 460;
@@ -132,6 +134,14 @@ public sealed class DropWindow : Window
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
         actions.Children.Add(MakeCaptionFolderButton(() => _remote.Drop.OpenDropFolder()));
+
+        if (_onOpenFinder != null)
+        {
+            var findBtn = CreateCaptionButton("Найти");
+            findBtn.ToolTip = "Найти телефон (сирена, GPS, веб-пульт)";
+            findBtn.Click += (_, _) => _onOpenFinder();
+            actions.Children.Add(findBtn);
+        }
 
         var wendyBtn = CreateCaptionButton("WendyDrop"); // WendyDrop bridge
         wendyBtn.ToolTip = "Подключиться к WendyDrop";
@@ -402,6 +412,10 @@ public sealed class DropWindow : Window
             return item;
         }
 
+        if (_onOpenFinder != null)
+        {
+            menu.Items.Add(MakeItem("Найти телефон", _onOpenFinder));
+        }
         menu.Items.Add(MakeItem("WendyDrop (к другу)", () => _ = _webView?.CoreWebView2?.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('wendy-open-panel'))"))); // WendyDrop bridge
         menu.Items.Add(MakeItem("QR чат (гостевой)", OpenGuestQrPopup));
         menu.Items.Add(MakeItem("Открыть в браузере", () => BrowserLauncher.OpenWebUi(BuildLocalChatUrl())));

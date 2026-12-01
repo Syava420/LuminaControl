@@ -45,8 +45,9 @@ public class MainWindow : Window
 
         // Window Configuration
         Title = "LuminaControl";
-        Width = 380;
-        Height = 480;
+        Width = 432;
+        Height = 490;
+        MinWidth = 410;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
@@ -195,14 +196,19 @@ public class MainWindow : Window
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var headerStack = new StackPanel();
+        var headerStack = new StackPanel
+        {
+            Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var headerTitle = new TextBlock
         {
             Text = "Яркость экранов",
             FontFamily = Styles.MainFont,
             FontSize = 18,
             FontWeight = FontWeights.Bold,
-            Foreground = Styles.BrushText
+            Foreground = Styles.BrushText,
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
         _statusText = new TextBlock
         {
@@ -211,6 +217,7 @@ public class MainWindow : Window
             FontSize = 11,
             Foreground = Styles.BrushTextMuted,
             VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 2, 0, 0)
         };
         headerStack.Children.Add(headerTitle);
@@ -276,7 +283,8 @@ public class MainWindow : Window
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Margin = new Thickness(0, 4, 0, 0)
         };
-        _monitorContainer = new StackPanel();
+        Styles.StyleDarkScrollViewer(scrollViewer);
+        _monitorContainer = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
         scrollViewer.Content = _monitorContainer;
         
         Grid.SetRow(scrollViewer, 1);
@@ -300,7 +308,12 @@ public class MainWindow : Window
         bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // Toggles stack
-        var togglesStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var togglesStack = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0)
+        };
         
         _linkToggle = new CheckBox
         {
@@ -308,7 +321,7 @@ public class MainWindow : Window
             FontFamily = Styles.MainFont,
             FontSize = 11,
             Foreground = Styles.BrushTextMuted,
-            Margin = new Thickness(0, 0, 16, 0),
+            Margin = new Thickness(0, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         Styles.StyleCheckBoxAsSwitch(_linkToggle);
@@ -339,6 +352,7 @@ public class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
         Styles.StyleActionButton(_refreshBtn);
+        _refreshBtn.Padding = new Thickness(12, 7, 12, 7);
         _refreshBtn.Click += (s, e) => RefreshMonitors();
         
         Grid.SetColumn(_refreshBtn, 1);
@@ -563,7 +577,7 @@ public class MainWindow : Window
 
         if (_dropWindow == null)
         {
-            _dropWindow = new DropWindow(_remoteManager);
+            _dropWindow = new DropWindow(_remoteManager, OpenFinderWindow);
             _dropWindow.Closed += (_, _) => _dropWindow = null;
             _dropWindow.Show();
         }

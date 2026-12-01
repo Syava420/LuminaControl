@@ -8,20 +8,28 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace LuminaControl.Remote;
 
 /// <summary>
-/// Compact dark WPF dialog to ring, stop, locate, or open the web console for the lost phone.
+/// Clean dark WPF window to ring, stop, locate, or open the web console for the paired phone.
 /// </summary>
 public sealed class FinderWindow : Window
 {
     private readonly RemoteManager _remote;
     private readonly DispatcherTimer _pollTimer;
 
+    private Border _pairCard = null!;
+    private StackPanel _consolePanel = null!;
     private TextBox _codeInput = null!;
-    private TextBlock _statusLabel = null!;
+    private Button _togglePairBtn = null!;
+    private Ellipse _deviceDot = null!;
+    private TextBlock _deviceNameLabel = null!;
+    private TextBlock _deviceMetaLabel = null!;
+    private TextBlock _batteryBadge = null!;
+    private TextBlock _toastLabel = null!;
     private TextBlock _locLabel = null!;
     private Button _ringBtn = null!;
     private Button _stopBtn = null!;
@@ -29,12 +37,13 @@ public sealed class FinderWindow : Window
     private double _lastLat;
     private double _lastLng;
     private bool _hasCoords;
+    private bool _showPairEditor;
 
     public FinderWindow(RemoteManager remote)
     {
         _remote = remote;
-        Title = "Найти телефон — LuminaControl";
-        Width = 390;
+        Title = "Найти устройство — LuminaControl";
+        Width = 416;
         SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -48,7 +57,9 @@ public sealed class FinderWindow : Window
         }
         catch { }
 
+        _showPairEditor = string.IsNullOrWhiteSpace(_remote.Config.FinderRoomKey);
         BuildUi();
+        SyncPairVisibility();
 
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _pollTimer.Tick += async (_, _) => await RefreshCloudStatusAsync();
@@ -62,18 +73,18 @@ public sealed class FinderWindow : Window
     {
         var frame = new Border
         {
-            Background = Styles.BrushBg,
-            BorderBrush = Styles.BrushBorder,
+            Background = new SolidColorBrush(Color.FromRgb(0x10, 0x12, 0x17)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x26, 0x2B, 0x36)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(16),
             Margin = new Thickness(10),
-            Padding = new Thickness(18, 16, 18, 18),
+            Padding = new Thickness(18, 14, 18, 18),
             Effect = new DropShadowEffect
             {
                 Color = Colors.Black,
                 BlurRadius = 18,
                 ShadowDepth = 4,
-                Opacity = 0.55
+                Opacity = 0.58
             }
         };
 
@@ -81,7 +92,7 @@ public sealed class FinderWindow : Window
         frame.Child = root;
 
         // Header
-        var head = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        var head = new Grid { Margin = new Thickness(0, 0, 0, 14) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.MouseLeftButtonDown += (_, e) =>
@@ -89,105 +100,231 @@ public sealed class FinderWindow : Window
             if (e.ChangedButton == MouseButton.Left) DragMove();
         };
 
-        head.Children.Add(new TextBlock
+        var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        titleStack.Children.Add(new TextBlock
         {
-            Text = "Поиск телефона",
+            Text = "Локатор устройств",
             Foreground = Styles.BrushText,
             FontFamily = Styles.MainFont,
-            FontSize = 15,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold
         });
+        head.Children.Add(titleStack);
 
-        var closeBtn = new Button
+        var headRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _togglePairBtn = new Button
         {
-            Content = "✕",
+            Content = "Сменить код",
+            Margin = new Thickness(0, 0, 4, 0),
             Cursor = Cursors.Hand
         };
+        Styles.StyleActionButton(_togglePairBtn);
+        _togglePairBtn.Padding = new Thickness(10, 5, 10, 5);
+        _togglePairBtn.FontSize = 11;
+        _togglePairBtn.Click += (_, _) =>
+        {
+            _showPairEditor = !_showPairEditor;
+            SyncPairVisibility();
+        };
+        headRight.Children.Add(_togglePairBtn);
+
+        var closeBtn = new Button { Content = "✕", Cursor = Cursors.Hand };
         Styles.StyleCloseButton(closeBtn);
+        closeBtn.Width = 34;
+        closeBtn.Height = 32;
         closeBtn.Click += (_, _) => Close();
-        Grid.SetColumn(closeBtn, 1);
-        head.Children.Add(closeBtn);
+        headRight.Children.Add(closeBtn);
+
+        Grid.SetColumn(headRight, 1);
+        head.Children.Add(headRight);
         root.Children.Add(head);
 
-        // Status
-        _statusLabel = new TextBlock
+        // One-time pairing card (hidden once paired unless toggled)
+        _pairCard = new Border
         {
-            Text = "Проверка состояния...",
+            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1A, 0x22)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x28, 0x2F, 0x3D)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var pairStack = new StackPanel();
+        pairStack.Children.Add(new TextBlock
+        {
+            Text = "Однократная привязка устройства",
+            Foreground = Styles.BrushText,
+            FontFamily = Styles.MainFont,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 4)
+        });
+        pairStack.Children.Add(new TextBlock
+        {
+            Text = "Откройте LuminaMobile один раз в Wi-Fi (привяжется само) или введите код из настроек телефона:",
             Foreground = Styles.BrushTextMuted,
             FontFamily = Styles.MainFont,
-            FontSize = 12,
+            FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 10)
-        };
-        root.Children.Add(_statusLabel);
+        });
 
-        // Access code row
-        var codeRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        var codeRow = new Grid();
         codeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         codeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         _codeInput = new TextBox
         {
             Text = _remote.Config.FinderAccessCode,
-            Background = Styles.BrushCard,
+            Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x11, 0x17)),
             Foreground = Styles.BrushText,
-            BorderBrush = Styles.BrushBorder,
+            CaretBrush = Styles.BrushText,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0x35, 0x45)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 6, 8, 6),
+            Padding = new Thickness(10, 7, 10, 7),
             FontFamily = Styles.MainFont,
-            FontSize = 12,
-            ToolTip = "Код доступа из настроек LuminaMobile"
+            FontSize = 12.5
         };
         codeRow.Children.Add(_codeInput);
 
         var saveCodeBtn = new Button
         {
-            Content = "Код",
-            Margin = new Thickness(6, 0, 0, 0),
+            Content = "Привязать",
+            Margin = new Thickness(8, 0, 0, 0),
             Cursor = Cursors.Hand
         };
         Styles.StyleActionButton(saveCodeBtn);
-        saveCodeBtn.Padding = new Thickness(10, 6, 10, 6);
+        saveCodeBtn.Background = Styles.BrushAccent;
+        saveCodeBtn.BorderBrush = Styles.BrushAccent;
+        saveCodeBtn.Foreground = Brushes.White;
+        saveCodeBtn.Padding = new Thickness(14, 7, 14, 7);
         saveCodeBtn.Click += async (_, _) =>
         {
-            _remote.Finder.SaveAccessCode(_codeInput.Text);
+            string clean = _codeInput.Text.Trim();
+            if (clean.Length < 4)
+            {
+                _toastLabel.Text = "Код должен содержать от 4 символов";
+                return;
+            }
+            _remote.Finder.SaveAccessCode(clean);
+            _showPairEditor = false;
+            SyncPairVisibility();
             await RefreshCloudStatusAsync();
         };
         Grid.SetColumn(saveCodeBtn, 1);
         codeRow.Children.Add(saveCodeBtn);
-        root.Children.Add(codeRow);
+        pairStack.Children.Add(codeRow);
+        _pairCard.Child = pairStack;
+        root.Children.Add(_pairCard);
+
+        // Main device console
+        _consolePanel = new StackPanel();
+
+        // Device summary card
+        var deviceCard = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1A, 0x22)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x28, 0x2F, 0x3D)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 12, 14, 12),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var devGrid = new Grid();
+        devGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        devGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        devGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        _deviceDot = new Ellipse
+        {
+            Width = 10,
+            Height = 10,
+            Fill = Styles.BrushTextMuted,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0)
+        };
+        devGrid.Children.Add(_deviceDot);
+
+        var devInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        _deviceNameLabel = new TextBlock
+        {
+            Text = "Привязанный телефон",
+            Foreground = Styles.BrushText,
+            FontFamily = Styles.MainFont,
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        _deviceMetaLabel = new TextBlock
+        {
+            Text = "Проверка соединения...",
+            Foreground = Styles.BrushTextMuted,
+            FontFamily = Styles.MainFont,
+            FontSize = 11.5,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 2, 0, 0)
+        };
+        devInfo.Children.Add(_deviceNameLabel);
+        devInfo.Children.Add(_deviceMetaLabel);
+        Grid.SetColumn(devInfo, 1);
+        devGrid.Children.Add(devInfo);
+
+        var battPill = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x20, 0x26, 0x32)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x38, 0x48)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(99),
+            Padding = new Thickness(9, 4, 9, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        _batteryBadge = new TextBlock
+        {
+            Text = "—%",
+            Foreground = Styles.BrushText,
+            FontFamily = Styles.MainFont,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold
+        };
+        battPill.Child = _batteryBadge;
+        Grid.SetColumn(battPill, 2);
+        devGrid.Children.Add(battPill);
+
+        deviceCard.Child = devGrid;
+        _consolePanel.Children.Add(deviceCard);
 
         // Primary actions
-        var btnRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        btnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        btnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
         _ringBtn = new Button
         {
             Content = "Сирена + вспышка",
-            Margin = new Thickness(0, 0, 4, 0),
+            Margin = new Thickness(0, 0, 0, 8),
             Cursor = Cursors.Hand
         };
         Styles.StyleActionButton(_ringBtn);
         _ringBtn.Background = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+        _ringBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44));
         _ringBtn.Foreground = Brushes.White;
-        _ringBtn.Padding = new Thickness(10, 9, 10, 9);
+        _ringBtn.FontSize = 12.5;
+        _ringBtn.Padding = new Thickness(12, 11, 12, 11);
         _ringBtn.Click += async (_, _) => await DispatchAsync("ring_start");
-        btnRow.Children.Add(_ringBtn);
+        _consolePanel.Children.Add(_ringBtn);
 
         _stopBtn = new Button
         {
-            Content = "Стоп сирены",
-            Margin = new Thickness(4, 0, 0, 0),
+            Content = "Выключить сирену",
+            Margin = new Thickness(0, 0, 0, 8),
+            Visibility = Visibility.Collapsed,
             Cursor = Cursors.Hand
         };
         Styles.StyleActionButton(_stopBtn);
-        _stopBtn.Padding = new Thickness(10, 9, 10, 9);
+        _stopBtn.Background = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
+        _stopBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
+        _stopBtn.Foreground = Brushes.White;
+        _stopBtn.FontSize = 12.5;
+        _stopBtn.Padding = new Thickness(12, 11, 12, 11);
         _stopBtn.Click += async (_, _) => await DispatchAsync("ring_stop");
-        Grid.SetColumn(_stopBtn, 1);
-        btnRow.Children.Add(_stopBtn);
-        root.Children.Add(btnRow);
+        _consolePanel.Children.Add(_stopBtn);
 
         var secRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
         secRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -195,44 +332,56 @@ public sealed class FinderWindow : Window
 
         var locateBtn = new Button
         {
-            Content = "Координаты GPS",
+            Content = "Найти на карте (GPS)",
             Margin = new Thickness(0, 0, 4, 0),
             Cursor = Cursors.Hand
         };
         Styles.StyleActionButton(locateBtn);
-        locateBtn.Padding = new Thickness(10, 8, 10, 8);
+        locateBtn.Background = Styles.BrushAccent;
+        locateBtn.BorderBrush = Styles.BrushAccent;
+        locateBtn.Foreground = Brushes.White;
+        locateBtn.Padding = new Thickness(10, 9, 10, 9);
         locateBtn.Click += async (_, _) => await DispatchAsync("locate");
         secRow.Children.Add(locateBtn);
 
         var webBtn = new Button
         {
-            Content = "Веб-пульт (фото/аудио)",
+            Content = "Веб-пульт (фото/звук)",
             Margin = new Thickness(4, 0, 0, 0),
             Cursor = Cursors.Hand
         };
         Styles.StyleActionButton(webBtn);
-        webBtn.Padding = new Thickness(8, 8, 8, 8);
+        webBtn.Padding = new Thickness(8, 9, 8, 9);
         webBtn.Click += (_, _) => OpenUrl(_remote.Finder.GetEffectiveFinderUrl());
         Grid.SetColumn(webBtn, 1);
         secRow.Children.Add(webBtn);
-        root.Children.Add(secRow);
+        _consolePanel.Children.Add(secRow);
 
-        // Location output
+        // Location card
+        var locCard = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1A, 0x22)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x28, 0x2F, 0x3D)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 10, 14, 12)
+        };
+        var locStack = new StackPanel();
         _locLabel = new TextBlock
         {
             Text = "Координаты ещё не запрашивались",
             Foreground = Styles.BrushTextMuted,
             FontFamily = Styles.MainFont,
             FontSize = 11.5,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8)
+            TextWrapping = TextWrapping.Wrap
         };
-        root.Children.Add(_locLabel);
+        locStack.Children.Add(_locLabel);
 
         _openMapBtn = new Button
         {
             Content = "Открыть на Google Картах",
             Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 8, 0, 0),
             Cursor = Cursors.Hand
         };
         Styles.StyleActionButton(_openMapBtn);
@@ -246,23 +395,46 @@ public sealed class FinderWindow : Window
                 OpenUrl($"https://maps.google.com/?q={lat},{lng}");
             }
         };
-        root.Children.Add(_openMapBtn);
+        locStack.Children.Add(_openMapBtn);
+        locCard.Child = locStack;
+        _consolePanel.Children.Add(locCard);
 
+        _toastLabel = new TextBlock
+        {
+            Text = "",
+            Foreground = Styles.BrushTextMuted,
+            FontFamily = Styles.MainFont,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(2, 8, 2, 0)
+        };
+        _consolePanel.Children.Add(_toastLabel);
+
+        root.Children.Add(_consolePanel);
         Content = frame;
+    }
+
+    private void SyncPairVisibility()
+    {
+        bool hasRoom = !string.IsNullOrWhiteSpace(_remote.Config.FinderRoomKey);
+        _pairCard.Visibility = _showPairEditor || !hasRoom ? Visibility.Visible : Visibility.Collapsed;
+        _consolePanel.Visibility = hasRoom ? Visibility.Visible : Visibility.Collapsed;
+        _togglePairBtn.Visibility = hasRoom ? Visibility.Visible : Visibility.Collapsed;
+        _togglePairBtn.Content = _showPairEditor ? "Скрыть" : "Сменить код";
     }
 
     private async Task DispatchAsync(string cmd)
     {
-        _statusLabel.Text = $"Отправка команды «{cmd}»...";
+        _toastLabel.Text = "Отправка команды...";
         var (localSent, cloudSent, err) = await _remote.Finder.SendCommandAsync(cmd);
         if (localSent || cloudSent)
         {
-            var via = localSent && cloudSent ? "Wi-Fi + Firebase" : (localSent ? "Wi-Fi" : "Firebase");
-            _statusLabel.Text = $"Команда «{cmd}» отправлена ({via}).";
+            var via = localSent && cloudSent ? "Wi-Fi + Облако" : (localSent ? "Wi-Fi" : "Облако");
+            _toastLabel.Text = $"Команда выполнена через {via}.";
         }
         else
         {
-            _statusLabel.Text = $"Ошибка: {err}";
+            _toastLabel.Text = $"Ошибка: {err}";
         }
         await Task.Delay(700);
         await RefreshCloudStatusAsync();
@@ -270,16 +442,41 @@ public sealed class FinderWindow : Window
 
     private async Task RefreshCloudStatusAsync()
     {
+        SyncPairVisibility();
         var st = await _remote.Finder.FetchCloudStatusAsync();
         if (!st.HasRoom)
         {
-            _statusLabel.Text = st.LastError;
+            _deviceNameLabel.Text = "Телефон не привязан";
+            _deviceMetaLabel.Text = st.LastError;
+            _deviceDot.Fill = Styles.BrushTextMuted;
             return;
         }
-        string batt = st.BatteryPct >= 0 ? $" · 🔋 {st.BatteryPct}%" : "";
-        string state = st.Ringing ? "Сирена звучит!" : "Готов";
-        string err = string.IsNullOrWhiteSpace(st.LastError) ? "" : $"\n{st.LastError}";
-        _statusLabel.Text = $"{st.DeviceName}{batt} · {state}{err}";
+
+        _deviceNameLabel.Text = st.DeviceName;
+        _batteryBadge.Text = st.BatteryPct >= 0 ? $"{st.BatteryPct}%" : "—%";
+
+        if (st.Ringing)
+        {
+            _deviceDot.Fill = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44));
+            _ringBtn.Visibility = Visibility.Collapsed;
+            _stopBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _deviceDot.Fill = st.Online
+                ? new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E))
+                : Styles.BrushTextMuted;
+            _ringBtn.Visibility = Visibility.Visible;
+            _stopBtn.Visibility = Visibility.Collapsed;
+        }
+
+        string when = st.UpdatedAtMs > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(st.UpdatedAtMs).ToLocalTime().ToString("HH:mm:ss")
+            : "нет отклика";
+        string netLabel = st.Ringing ? "Сирена звучит" : (st.Online ? "В сети" : $"Обновлено в {when}");
+        _deviceMetaLabel.Text = string.IsNullOrWhiteSpace(st.LastError)
+            ? netLabel
+            : $"{netLabel} · {st.LastError}";
 
         if (st.HasLocation)
         {
@@ -287,6 +484,7 @@ public sealed class FinderWindow : Window
             _lastLat = st.Lat;
             _lastLng = st.Lng;
             _locLabel.Text = $"GPS: {st.Lat:F6}, {st.Lng:F6} (±{Math.Round(st.AccuracyM)} м)";
+            _locLabel.Foreground = Styles.BrushText;
             _openMapBtn.Visibility = Visibility.Visible;
         }
     }
