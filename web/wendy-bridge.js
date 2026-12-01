@@ -64,7 +64,7 @@ import {
         <button id="wendyConnNickBtn" type="button" class="wendy-head-nick" title="Сменить свой ник">Ник: <strong id="wendyConnNickVal">Устройство</strong> ✎</button>
       </div>
       <div id="wendyConnNickBar" class="wendy-nick-bar" hidden>
-        <input id="wendyConnNickInput" class="wendy-pin-input" type="text" maxlength="24" placeholder="Твой ник в WendyDrop">
+        <input id="wendyConnNickInput" class="wendy-pin-input" type="text" maxlength="24" placeholder="Твой ник в WendyDrop" aria-label="Твой ник в WendyDrop">
         <button id="wendyConnNickSaveBtn" type="button" class="btn btn-accent btn-compact">Ок</button>
         <button id="wendyConnNickCancelBtn" type="button" class="btn btn-subtle btn-compact">✕</button>
       </div>
@@ -103,7 +103,7 @@ import {
         </div>
       </div>
       <div id="wendyRoomNickBar" class="wendy-nick-bar" hidden>
-        <input id="wendyRoomNickInput" class="wendy-pin-input" type="text" maxlength="24" placeholder="Твой ник">
+        <input id="wendyRoomNickInput" class="wendy-pin-input" type="text" maxlength="24" placeholder="Твой ник" aria-label="Твой ник в комнате WendyDrop">
         <button id="wendyRoomNickSaveBtn" type="button" class="btn btn-accent btn-compact">Ок</button>
         <button id="wendyRoomNickCancelBtn" type="button" class="btn btn-subtle btn-compact">✕</button>
       </div>
@@ -427,7 +427,7 @@ import {
       empty.className = 'wendy-empty-chat';
       empty.textContent = state.status === 'connecting'
         ? 'Подключаемся к комнате WendyDrop…'
-        : 'Комната открыта. Можно писать текст и отправлять файлы любого формата через 📎.';
+        : 'Комната открыта. Можно писать текст и отправлять файлы любого формата через кнопку скрепки слева.';
       roomMsgs.replaceChildren(empty);
       return;
     }

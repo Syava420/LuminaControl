@@ -881,7 +881,13 @@
     line-height: 1.35;
     resize: none;
     overflow-y: auto;
-    outline: none;
+    outline: 2px solid transparent;
+  }
+
+  .chat-textarea:focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: 2px;
+    border-radius: 8px;
   }
 
   .chat-textarea::placeholder {
@@ -1447,7 +1453,13 @@
     background: transparent;
     color: #f1f5f9;
     font-size: 13px;
-    outline: none;
+    outline: 2px solid transparent;
+  }
+
+  .conn-link-input:focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: 2px;
+    border-radius: 6px;
   }
 
   .conn-link-input::placeholder {

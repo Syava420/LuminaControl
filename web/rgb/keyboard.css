@@ -222,7 +222,6 @@
 
     .key-btn:hover {
       border-color: #ffffff;
-      transform: translateY(-1px);
     }
   }
 

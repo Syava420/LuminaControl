@@ -213,7 +213,7 @@
         <div class="pad-mode-bar">
           <div class="segmented" role="group" aria-label="Режим панели мыши">
             <button type="button" class="seg-btn is-active" data-pad-view="touchpad" aria-pressed="true">Тачпад</button>
-            <button type="button" class="seg-btn" data-pad-view="screen" aria-pressed="false">📺 ПК</button>
+            <button type="button" class="seg-btn" data-pad-view="screen" aria-pressed="false">Экран ПК</button>
           </div>
           <div id="axiomTopControls" class="axiom-top-controls" hidden>
             <button id="axiomExitBtn" type="button" class="pill-btn axiom-exit-pill" aria-label="Выйти из режима Axiom к обычному тачпаду">Axiom ✕</button>
@@ -270,8 +270,8 @@
             <div id="screenTouchModeBar" class="screen-touch-bar">
               <span class="timer-caption">Управление</span>
               <div class="segmented screen-mode-switch" role="group" aria-label="Режим касания экрана">
-                <button type="button" class="seg-btn is-active" data-screen-touch="cursor" aria-pressed="true">🖱 Курсор</button>
-                <button type="button" class="seg-btn" data-screen-touch="tap" aria-pressed="false">👆 Тап</button>
+                <button type="button" class="seg-btn is-active" data-screen-touch="cursor" aria-pressed="true">Курсор</button>
+                <button type="button" class="seg-btn" data-screen-touch="tap" aria-pressed="false">Тап</button>
               </div>
               <button id="screenHdBtn" type="button" class="pill-btn screen-hd-btn is-active" aria-pressed="true" title="Чёткий режим (PNG в покое и 1:1 при увеличении)">HD</button>
               <button id="screenFillBtn" type="button" class="pill-btn" aria-pressed="false" title="Заполнить экран без боковых полос">⛶</button>
@@ -570,7 +570,7 @@
         <button type="button" class="btn btn-surface btn-compact" data-device-preset="Планшет">Планшет</button>
         <button type="button" class="btn btn-surface btn-compact" data-device-preset="Другое">Ноут 2</button>
       </div>
-      <input id="dropDeviceInput" class="device-name-input" type="text" maxlength="24" placeholder="Например: Планшет" required>
+      <input id="dropDeviceInput" class="device-name-input" type="text" maxlength="24" placeholder="Например: Планшет" aria-label="Имя этого устройства" required>
       <div class="dialog-actions">
         <button type="submit" value="cancel" class="btn btn-surface">Отмена</button>
         <button id="dropDeviceSaveBtn" type="submit" value="save" class="btn btn-accent">Сохранить</button>
@@ -797,7 +797,7 @@
             </label>
           </div>
           <div class="finder-code-row">
-            <input id="finderCodeInput" type="text" class="finder-code-input" placeholder="Код доступа (от 4 символов)" autocomplete="off" spellcheck="false">
+            <input id="finderCodeInput" type="text" class="finder-code-input" placeholder="Код доступа (от 4 символов)" aria-label="Код доступа для поиска телефона" autocomplete="off" spellcheck="false">
             <button id="finderSaveCodeBtn" type="button" class="btn btn-surface">Сохранить</button>
           </div>
           <p id="finderUrlNote" class="muted-note finder-url-note"></p>
@@ -869,8 +869,8 @@
         <span id="screenDialogTitle" class="sr-only">Экран компьютера во весь экран</span>
         <div id="screenFullMonitors" class="segmented screen-monitors" role="group" aria-label="Монитор" hidden></div>
         <div class="segmented screen-mode-switch" role="group" aria-label="Режим касания экрана">
-          <button type="button" class="seg-btn is-active" data-screen-touch="cursor" aria-pressed="true">🖱 Курсор</button>
-          <button type="button" class="seg-btn" data-screen-touch="tap" aria-pressed="false">👆 Тап</button>
+          <button type="button" class="seg-btn is-active" data-screen-touch="cursor" aria-pressed="true">Курсор</button>
+          <button type="button" class="seg-btn" data-screen-touch="tap" aria-pressed="false">Тап</button>
         </div>
         <div class="screen-dialog-actions">
           <button id="screenFullZoomResetBtn" type="button" class="btn btn-subtle btn-compact" hidden>1×</button>
