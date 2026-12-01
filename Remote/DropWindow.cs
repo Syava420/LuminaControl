@@ -287,7 +287,7 @@ public sealed class DropWindow : Window
             Focusable = false
         };
         if (!double.IsNaN(width)) btn.Width = width;
-        else btn.Padding = new Thickness(12, 0, 12, 0);
+        else btn.Padding = new Thickness(9, 0, 9, 0);
 
         var template = new ControlTemplate(typeof(Button));
         var border = new FrameworkElementFactory(typeof(Border));
@@ -379,8 +379,20 @@ public sealed class DropWindow : Window
             Background = new SolidColorBrush(Color.FromRgb(0x1B, 0x22, 0x2E)),
             Foreground = Styles.BrushText,
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x2D, 0x36, 0x46)),
-            BorderThickness = new Thickness(1)
+            BorderThickness = new Thickness(1),
+            HasDropShadow = true
         };
+        var menuTpl = new ControlTemplate(typeof(ContextMenu));
+        var menuBorder = new FrameworkElementFactory(typeof(Border));
+        menuBorder.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(ContextMenu.BackgroundProperty));
+        menuBorder.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(ContextMenu.BorderBrushProperty));
+        menuBorder.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(ContextMenu.BorderThicknessProperty));
+        menuBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+        menuBorder.SetValue(Border.PaddingProperty, new Thickness(4));
+        var itemsPresenter = new FrameworkElementFactory(typeof(ItemsPresenter));
+        menuBorder.AppendChild(itemsPresenter);
+        menuTpl.VisualTree = menuBorder;
+        menu.Template = menuTpl;
 
         MenuItem MakeItem(string header, Action action)
         {
@@ -419,7 +431,13 @@ public sealed class DropWindow : Window
         menu.Items.Add(MakeItem("WendyDrop (к другу)", () => _ = _webView?.CoreWebView2?.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('wendy-open-panel'))"))); // WendyDrop bridge
         menu.Items.Add(MakeItem("QR чат (гостевой)", OpenGuestQrPopup));
         menu.Items.Add(MakeItem("Открыть в браузере", () => BrowserLauncher.OpenWebUi(BuildLocalChatUrl())));
-        menu.Items.Add(new Separator());
+        var sep = new Separator
+        {
+            Margin = new Thickness(6, 4, 6, 4),
+            Background = new SolidColorBrush(Color.FromRgb(0x2D, 0x36, 0x46)),
+            Height = 1
+        };
+        menu.Items.Add(sep);
         menu.Items.Add(MakeItem("Очистить переписку", () =>
         {
             _remote.Drop.ClearItems();
