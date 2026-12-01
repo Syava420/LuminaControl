@@ -114,6 +114,9 @@ export function createSvgIcon(kind, size = 18) {
       add('path', { d: 'M12 20h9' });
       add('path', { d: 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z' });
       break;
+    case 'back':
+      add('path', { d: 'M15 18l-6-6 6-6' });
+      break;
   }
   return svg;
 }

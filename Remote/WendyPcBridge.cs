@@ -576,6 +576,18 @@ public sealed class WendyPcBridge : IDisposable
 
         string safeName = SanitizeFileName(string.IsNullOrWhiteSpace(filename) ? "file" : filename);
         if (string.IsNullOrWhiteSpace(fileUrl)) return;
+        if (fileUrl.StartsWith("/", StringComparison.Ordinal))
+        {
+            if (_isHostingRoom && existing != null && !string.IsNullOrEmpty(existing.localPath) && File.Exists(existing.localPath))
+            {
+                OpenWithShell(existing.localPath);
+                return;
+            }
+            if (!string.IsNullOrEmpty(_targetIp) && _targetPort > 0)
+            {
+                fileUrl = $"http://{_targetIp}:{_targetPort}{fileUrl}";
+            }
+        }
 
         if (existing != null)
         {
@@ -962,7 +974,9 @@ public sealed class WendyPcBridge : IDisposable
         if (isFile)
         {
             string url = el.TryGetProperty("url", out var uEl) ? (uEl.GetString() ?? "").Trim() : "";
-            if (string.IsNullOrEmpty(url) && !string.IsNullOrEmpty(filename))
+            if (url.StartsWith("/", StringComparison.Ordinal) && !string.IsNullOrEmpty(_targetIp) && _targetPort > 0)
+                url = $"http://{_targetIp}:{_targetPort}{url}";
+            else if (string.IsNullOrEmpty(url) && !string.IsNullOrEmpty(filename))
                 url = $"http://{_targetIp}:{_targetPort}/files/{Uri.EscapeDataString(filename)}";
             long sz = el.TryGetProperty("size", out var szEl) && szEl.TryGetInt64(out long szVal) ? szVal : 0;
             return new WendyMsg
@@ -1205,10 +1219,10 @@ public sealed class WendyPcBridge : IDisposable
         }
 
         public override bool CanRead => true;
-        public override bool CanSeek => false;
+        public override bool CanSeek => _inner.CanSeek;
         public override bool CanWrite => false;
         public override long Length => _total;
-        public override long Position { get => _read; set => throw new NotSupportedException(); }
+        public override long Position { get => _inner.CanSeek ? _inner.Position : _read; set { if (_inner.CanSeek) _inner.Position = value; else throw new NotSupportedException(); } }
         public override void Flush() { }
         public override int Read(byte[] buffer, int offset, int count)
         {
@@ -1233,7 +1247,7 @@ public sealed class WendyPcBridge : IDisposable
                 _onPercent((int)Math.Clamp(_read * 100L / _total, 1, 99));
             }
         }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => _inner.CanSeek ? _inner.Seek(offset, origin) : throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }

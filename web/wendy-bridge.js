@@ -89,6 +89,7 @@ import {
     <div id="wendyRoomShell" class="wendy-room-shell">
       <div class="wendy-room-head">
         <div class="wendy-room-peer">
+          <button id="wendyRoomBackBtn" type="button" class="wendy-circle-btn" title="Свернуть в LuminaDrop" aria-label="Назад в LuminaDrop"></button>
           <div class="conn-avatar">WD</div>
           <div style="min-width:0">
             <div id="wendyRoomTitle" class="wendy-room-title">WendyDrop</div>
@@ -156,6 +157,7 @@ import {
   const roomNickInput = $('wendyRoomNickInput');
   const roomNickSave = $('wendyRoomNickSaveBtn');
   const roomNickCancel = $('wendyRoomNickCancelBtn');
+  const roomBackBtn = $('wendyRoomBackBtn');
   const roomClearBtn = $('wendyRoomClearBtn');
   const disconnectBtn = $('wendyRoomDisconnectBtn');
   const composeForm = $('wendyComposeForm');
@@ -164,6 +166,7 @@ import {
   const pcFileInput = $('wendyPcFileInput');
   const textInput = $('wendyTextInput');
 
+  roomBackBtn?.replaceChildren(createSvgIcon('back', 18));
   roomNickBtn?.replaceChildren(createSvgIcon('edit', 16));
   roomClearBtn?.replaceChildren(createSvgIcon('trash', 16));
   attachBtn?.replaceChildren(createSvgIcon('attach', 18));
@@ -249,7 +252,27 @@ import {
   };
 
   function copyValue(text) {
-    try { navigator.clipboard?.writeText(String(text || '')); } catch {}
+    const val = String(text || '');
+    if (!val) return;
+    try {
+      if (native?.copyText?.(val) || window.LuminaNative?.copyText?.(val)) return;
+    } catch {}
+    try {
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(val).catch(() => {});
+        return;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    } catch {}
   }
 
   const ctxMenu = attachMessageContextMenu(roomShell, {
@@ -598,6 +621,11 @@ import {
     syncPolling();
   });
 
+  roomBackBtn?.addEventListener('click', () => {
+    triggerHaptic(8);
+    if (roomDialog.open) roomDialog.close();
+    syncPolling();
+  });
   roomClearBtn?.addEventListener('click', () => adapter.clearHistory());
   disconnectBtn?.addEventListener('click', () => {
     adapter.disconnect();
@@ -646,13 +674,16 @@ import {
     await uploadPcFiles(files);
   });
 
-  roomShell?.addEventListener('dragover', (e) => { e.preventDefault(); });
-  roomShell?.addEventListener('drop', async (e) => {
+  const handleDropFiles = async (e) => {
     e.preventDefault();
+    e.stopPropagation();
     if (e.dataTransfer?.files?.length) {
       await uploadPcFiles(e.dataTransfer.files);
     }
-  });
+  };
+  roomDialog?.addEventListener('dragenter', (e) => { e.preventDefault(); e.stopPropagation(); });
+  roomDialog?.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
+  roomDialog?.addEventListener('drop', handleDropFiles);
   textInput?.addEventListener('paste', async (e) => {
     const files = e.clipboardData?.files;
     if (files && files.length > 0) {

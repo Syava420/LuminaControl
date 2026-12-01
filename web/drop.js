@@ -356,8 +356,32 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
 
   async function copyToPhoneClipboard(text) {
     if (!text) return;
-    try { await navigator.clipboard.writeText(text); showToast('Скопировано'); }
-    catch { showToast('Не удалось скопировать'); }
+    try {
+      if (window.LuminaNative?.copyText?.(text)) {
+        showToast('Скопировано');
+        return;
+      }
+    } catch {}
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showToast('Скопировано');
+        return;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      showToast(ok ? 'Скопировано' : 'Не удалось скопировать');
+    } catch {
+      showToast('Не удалось скопировать');
+    }
   }
 
   async function copyTextToPcClipboard(text) {
