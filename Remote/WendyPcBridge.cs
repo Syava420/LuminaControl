@@ -50,11 +50,15 @@ public sealed class WendyPcBridge : IDisposable
     private readonly string _storageDir;
     private readonly string _downloadsDir;
     private readonly string _nickFile;
+    private readonly string _pinFile;
     private readonly object _sync = new();
     private readonly ConcurrentDictionary<string, WendyPeerDto> _peers = new();
     private readonly List<WendyMsg> _messages = new();
     private readonly List<WendyMsg> _pendingTexts = new();
-    private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly HttpClient _http = new(new HttpClientHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly WendyHostServer _hostServer;
+    private string _myPin;
+    private bool _isHostingRoom;
 
     private UdpClient? _udpClient;
     private CancellationTokenSource? _udpCts;
@@ -87,6 +91,7 @@ public sealed class WendyPcBridge : IDisposable
         Directory.CreateDirectory(appData);
         _storageDir = appData;
         _nickFile = Path.Combine(appData, "nick.txt");
+        _pinFile = Path.Combine(appData, "pin.txt");
 
         string userDownloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "LuminaDrop");
         Directory.CreateDirectory(userDownloads);
@@ -94,6 +99,89 @@ public sealed class WendyPcBridge : IDisposable
 
         _nickname = File.Exists(_nickFile) ? File.ReadAllText(_nickFile, Encoding.UTF8).Trim() : "";
         if (string.IsNullOrWhiteSpace(_nickname)) _nickname = Environment.MachineName;
+
+        _myPin = File.Exists(_pinFile) ? File.ReadAllText(_pinFile, Encoding.UTF8).Trim() : "";
+        if (!Regex.IsMatch(_myPin, @"^\d{5}$"))
+        {
+            _myPin = Random.Shared.Next(10000, 100000).ToString();
+            try { File.WriteAllText(_pinFile, _myPin, Encoding.UTF8); } catch { }
+        }
+
+        _hostServer = new WendyHostServer(
+            _downloadsDir,
+            () => _nickname,
+            () => _myPin,
+            GetHostHistoryCopy,
+            ResolveLocalFilePath,
+            OnHostPeerConnected,
+            OnHostIncomingText,
+            OnHostIncomingFile);
+        _hostServer.Start();
+    }
+
+    private List<WendyMsg> GetHostHistoryCopy()
+    {
+        lock (_sync) return _messages.Select(CloneMsg).ToList();
+    }
+
+    private string? ResolveLocalFilePath(string safeName)
+    {
+        lock (_sync)
+        {
+            var found = _messages.LastOrDefault(m => m.type == "file" && string.Equals(m.filename, safeName, StringComparison.OrdinalIgnoreCase));
+            if (found != null && !string.IsNullOrEmpty(found.localPath) && File.Exists(found.localPath))
+                return found.localPath;
+        }
+        return null;
+    }
+
+    private void OnHostPeerConnected(string remoteIp, string peerName, string pin)
+    {
+        if (string.IsNullOrEmpty(_targetIp) || _status is "idle" or "error")
+        {
+            CloseWsOnly();
+            _manualDisconnect = false;
+            _isHostingRoom = true;
+            _targetIp = remoteIp;
+            _targetPort = _hostServer.Port;
+            _targetPin = pin;
+            _targetName = peerName;
+            _roomKey = Regex.Replace(remoteIp, @"[^0-9.]", "_");
+            _status = "connected";
+            _error = "";
+            _onlineCount = 2;
+            lock (_sync)
+            {
+                _messages.Clear();
+                _messages.AddRange(LoadHistory(_roomKey));
+                RefreshDownloadedFlagsLocked();
+            }
+            NotifyChanged();
+        }
+    }
+
+    private void OnHostIncomingText(string id, string sender, string text, long ts)
+    {
+        var msg = new WendyMsg
+        {
+            id = id, sender = sender, type = "text", text = text,
+            mimeType = "text/plain", timestamp = ts, isMine = false, status = "done", progress = 100
+        };
+        UpsertAndSave(msg);
+        NotifyChanged();
+    }
+
+    private void OnHostIncomingFile(string id, string sender, string filename, long size, string localPath)
+    {
+        var msg = new WendyMsg
+        {
+            id = id, sender = sender, type = "file", filename = filename, size = size,
+            url = $"/files/{Uri.EscapeDataString(filename)}", mimeType = GuessMime(filename),
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            isMine = false, status = "done", progress = 100, downloaded = true, localPath = localPath
+        };
+        UpsertAndSave(msg);
+        NotifyChanged();
     }
 
     public string GetNickname() => _nickname;
@@ -149,6 +237,8 @@ public sealed class WendyPcBridge : IDisposable
         {
             available = true,
             host = "pc",
+            myPin = _myPin,
+            myHostPort = _hostServer.Port,
             status = _status,
             error = _error,
             localName = _nickname,
@@ -172,6 +262,7 @@ public sealed class WendyPcBridge : IDisposable
         CloseWsOnly();
         int gen = Interlocked.Increment(ref _connectGeneration);
         _manualDisconnect = false;
+        _isHostingRoom = false;
         _reconnectAttempt = 0;
         _targetIp = cleanIp;
         _targetPort = safePort;
@@ -249,6 +340,7 @@ public sealed class WendyPcBridge : IDisposable
     public void Disconnect()
     {
         _manualDisconnect = true;
+        _isHostingRoom = false;
         Interlocked.Increment(ref _connectGeneration);
         _reconnectAttempt = 0;
         lock (_sync) { _pendingTexts.Clear(); PersistLocked(); }
@@ -277,10 +369,17 @@ public sealed class WendyPcBridge : IDisposable
             mimeType = "text/plain",
             timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             isMine = true,
-            status = _status == "connected" ? "done" : "sending",
+            status = (_isHostingRoom || _status == "connected") ? "done" : "sending",
             progress = 100
         };
         UpsertAndSave(msg);
+
+        if (_isHostingRoom)
+        {
+            _ = _hostServer.BroadcastJsonAsync(new { type = "text", id = msg.id, sender = _nickname, text = clean, timestamp = msg.timestamp });
+            NotifyChanged();
+            return true;
+        }
 
         if (_status == "connected" && _ws?.State == WebSocketState.Open)
         {
@@ -346,6 +445,33 @@ public sealed class WendyPcBridge : IDisposable
         if (string.IsNullOrEmpty(_targetIp)) return (false, "not_connected");
         string safeName = SanitizeFileName(rawFileName);
         string id = Guid.NewGuid().ToString();
+
+        if (_isHostingRoom)
+        {
+            string storedPath = !string.IsNullOrEmpty(localSourcePath) && File.Exists(localSourcePath)
+                ? localSourcePath
+                : AllocateUniquePath(_downloadsDir, safeName);
+            if (storedPath != localSourcePath)
+            {
+                await using var outFs = new FileStream(storedPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
+                await source.CopyToAsync(outFs, 65536).ConfigureAwait(false);
+            }
+            long actualSize = new FileInfo(storedPath).Length;
+            string hostName = Path.GetFileName(storedPath);
+            string hostUrl = $"/files/{Uri.EscapeDataString(hostName)}";
+            long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var hostMsg = new WendyMsg
+            {
+                id = id, sender = _nickname, type = "file", filename = hostName, size = actualSize,
+                url = hostUrl, mimeType = GuessMime(hostName), timestamp = ts, isMine = true,
+                status = "done", progress = 100, downloaded = true, localPath = storedPath
+            };
+            UpsertAndSave(hostMsg);
+            await _hostServer.BroadcastJsonAsync(new { type = "file", id, sender = _nickname, filename = hostName, size = actualSize, url = hostUrl, timestamp = ts }).ConfigureAwait(false);
+            NotifyChanged();
+            return (true, null);
+        }
+
         string baseUrl = $"http://{_targetIp}:{_targetPort}";
 
         var msg = new WendyMsg
@@ -511,6 +637,21 @@ public sealed class WendyPcBridge : IDisposable
 
     public async Task<(bool Ok, byte[] Bytes, string ContentType)> ProxyRemoteFileAsync(string url)
     {
+        if (url.StartsWith("/files/", StringComparison.Ordinal))
+        {
+            string name = SanitizeFileName(Uri.UnescapeDataString(url["/files/".Length..]).Trim('/'));
+            string? local = ResolveLocalFilePath(name);
+            if (string.IsNullOrEmpty(local))
+            {
+                string cand = Path.Combine(_downloadsDir, name);
+                if (File.Exists(cand)) local = cand;
+            }
+            if (!string.IsNullOrEmpty(local) && File.Exists(local) && new FileInfo(local).Length <= 25 * 1024 * 1024)
+            {
+                return (true, await File.ReadAllBytesAsync(local).ConfigureAwait(false), GuessMime(name));
+            }
+            return (false, [], "");
+        }
         if (string.IsNullOrEmpty(_targetIp) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return (false, [], "");
         if (!string.Equals(uri.Host, _targetIp, StringComparison.OrdinalIgnoreCase)) return (false, [], "");
         try
@@ -625,6 +766,7 @@ public sealed class WendyPcBridge : IDisposable
         try
         {
             using var ws = new ClientWebSocket();
+            ws.Options.Proxy = null;
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(2200));
             string url = $"ws://{ip}:{port}/ws?pin={Uri.EscapeDataString(pin)}&name={Uri.EscapeDataString(_nickname)}";
             await ws.ConnectAsync(new Uri(url), cts.Token).ConfigureAwait(false);
@@ -648,6 +790,7 @@ public sealed class WendyPcBridge : IDisposable
         try
         {
             var ws = new ClientWebSocket();
+            ws.Options.Proxy = null;
             ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
             _ws = ws;
             string wsUrl = $"ws://{_targetIp}:{_targetPort}/ws?pin={Uri.EscapeDataString(_targetPin)}&name={Uri.EscapeDataString(_nickname)}";
@@ -934,11 +1077,12 @@ public sealed class WendyPcBridge : IDisposable
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                if (RemoteSettings.IsVirtualOrVpnAdapter(ni)) continue;
                 foreach (var ua in ni.GetIPProperties().UnicastAddresses)
                 {
                     if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                     byte[] ipBytes = ua.Address.GetAddressBytes();
+                    if (ipBytes[0] == 100 && ipBytes[1] >= 64 && ipBytes[1] <= 127) continue; // Skip CGNAT/Tailscale
                     byte[] maskBytes = ua.IPv4Mask.GetAddressBytes();
                     byte[] bcast = new byte[4];
                     for (int i = 0; i < 4; i++) bcast[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
@@ -950,7 +1094,13 @@ public sealed class WendyPcBridge : IDisposable
         return list.ToList();
     }
 
-    private static bool IsOwnLanIp(string ip)
+    public static string GetPreferredLanIp()
+    {
+        var adapters = RemoteSettings.GetLanAdapters();
+        return adapters.FirstOrDefault()?.IpAddress ?? "";
+    }
+
+    public static bool IsOwnLanIp(string ip)
     {
         try
         {
@@ -964,6 +1114,10 @@ public sealed class WendyPcBridge : IDisposable
         catch { }
         return false;
     }
+
+    public static string SanitizePublicFileName(string raw) => SanitizeFileName(raw);
+
+    public static string AllocateUniquePath(string dir, string name) => UniqueFilePath(dir, name);
 
     private static void OpenWithShell(string path)
     {
@@ -1038,6 +1192,7 @@ public sealed class WendyPcBridge : IDisposable
         if (_disposed) return;
         _disposed = true;
         _manualDisconnect = true;
+        try { _hostServer.Dispose(); } catch { }
         StopDiscovery();
         CloseWsOnly();
         _http.Dispose();

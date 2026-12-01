@@ -64,6 +64,7 @@ import {
         <button id="wendyConnNickSaveBtn" type="button" class="btn btn-accent btn-compact">Ок</button>
         <button id="wendyConnNickCancelBtn" type="button" class="btn btn-subtle btn-compact">✕</button>
       </div>
+      <div id="wendyMyPinBadge" class="wendy-my-pin-pill" hidden>Мой PIN для друзей: <strong id="wendyMyPinVal">-----</strong></div>
       <div id="wendyConnErr" class="conn-error-banner" hidden></div>
       <button id="wendyReopenRoomBtn" type="button" class="btn btn-accent btn-compact wendy-reopen-btn" hidden>
         <span id="wendyReopenLabel">Открыть чат WendyDrop</span>
@@ -126,6 +127,8 @@ import {
   document.body.appendChild(roomDialog);
 
   const $ = (id) => document.getElementById(id);
+  const myPinBadge = $('wendyMyPinBadge');
+  const myPinVal = $('wendyMyPinVal');
   const errBox = $('wendyConnErr');
   const nickVal = $('wendyConnNickVal');
   const connNickBtn = $('wendyConnNickBtn');
@@ -229,7 +232,8 @@ import {
       }
     },
     resolveImgUrl(rawUrl) {
-      if (native || !rawUrl || rawUrl.startsWith('/')) return rawUrl;
+      if (native || !rawUrl) return rawUrl;
+      if (rawUrl.startsWith('/') && !rawUrl.startsWith('/files/')) return rawUrl;
       return `/api/wendy/proxy-file${authQuery(`url=${encodeURIComponent(rawUrl)}`)}`;
     }
   };
@@ -265,6 +269,22 @@ import {
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
+  function formatDatePill(ms) {
+    const d = new Date(Number(ms || Date.now()));
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const diffDays = Math.round((today - target) / 86400000);
+    if (diffDays === 0) return 'Сегодня';
+    if (diffDays === 1) return 'Вчера';
+    return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+  }
+
+  function dayKey(ms) {
+    const d = new Date(Number(ms || Date.now()));
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  }
+
   function openViewer(msg) {
     viewerTarget = msg;
     if (viewerTitle) viewerTitle.textContent = msg.filename || 'Фото';
@@ -289,6 +309,10 @@ import {
     const peers = Array.isArray(state.peers) ? state.peers : [];
     const active = state.status === 'connected' || state.status === 'connecting' || state.status === 'reconnecting';
     if (nickVal) nickVal.textContent = state.localName || 'Устройство';
+    if (myPinBadge && myPinVal) {
+      myPinBadge.hidden = !state.myPin;
+      if (state.myPin) myPinVal.textContent = state.myPin;
+    }
     if (errBox) { errBox.hidden = !(state.error && !roomDialog.open); if (!errBox.hidden) errBox.textContent = state.error; }
     if (reopenBtn) {
       reopenBtn.hidden = !active;
@@ -369,95 +393,122 @@ import {
     }
 
     const stick = roomMsgs.scrollHeight - roomMsgs.scrollTop - roomMsgs.clientHeight < 100;
-    roomMsgs.replaceChildren(...list.map((m) => {
+    const nodes = [];
+    let lastDay = '';
+    let lastSenderKey = '';
+
+    for (const m of list) {
+      const dk = dayKey(m.timestamp);
+      if (dk !== lastDay) {
+        lastDay = dk;
+        lastSenderKey = '';
+        const pill = document.createElement('div');
+        pill.className = 'wendy-date-pill';
+        pill.textContent = formatDatePill(m.timestamp);
+        nodes.push(pill);
+      }
+
+      const senderName = m.sender || (m.isMine ? (state.localName || 'Я') : 'Собеседник');
+      const senderKey = m.isMine ? '__mine__' : senderName;
+      if (!m.isMine && senderKey !== lastSenderKey) {
+        const lbl = document.createElement('div');
+        lbl.className = 'wendy-sender-label';
+        lbl.textContent = senderName;
+        nodes.push(lbl);
+      }
+      lastSenderKey = senderKey;
+
       const item = document.createElement('div');
-      item.className = `wendy-msg${m.isMine ? ' is-mine' : ''}`;
+      item.className = `wendy-msg${m.isMine ? ' is-mine' : ''}${m.type === 'file' ? ' is-file' : ''}`;
       wireLongPress(item, m);
 
-      const top = document.createElement('div');
-      top.className = 'wendy-msg-top';
-      const sender = document.createElement('div');
-      sender.className = 'wendy-msg-sender';
-      sender.textContent = m.sender || (m.isMine ? (state.localName || 'Я') : 'Собеседник');
-      const dots = document.createElement('button');
-      dots.type = 'button';
-      dots.className = 'wendy-msg-dots';
-      dots.textContent = '⋯';
-      dots.setAttribute('aria-label', 'Действия');
-      dots.addEventListener('click', (e) => { e.stopPropagation(); ctxMenu.open(m); });
-      top.append(sender, dots);
-      item.appendChild(top);
-
       if (m.type === 'file') {
-        const box = document.createElement('div');
-        box.className = 'wendy-msg-file';
-
         if (m.url && isImageFile(m.filename, m.mimeType)) {
           const img = document.createElement('img');
           img.className = 'wendy-msg-thumb';
           img.loading = 'lazy';
           img.alt = m.filename || 'Фото';
           img.src = adapter.resolveImgUrl(m.url);
-          img.addEventListener('click', () => openViewer(m));
-          box.appendChild(img);
+          img.addEventListener('click', (e) => { e.stopPropagation(); openViewer(m); });
+          item.appendChild(img);
         }
 
-        const fileRow = document.createElement('div');
-        fileRow.className = 'wendy-file-row';
-        if (!isImageFile(m.filename, m.mimeType)) {
-          const badge = document.createElement('div');
-          badge.className = `wendy-file-badge${isApkFile(m.filename) ? ' is-apk' : ''}`;
-          badge.textContent = getFileExtBadge(m.filename);
-          fileRow.appendChild(badge);
+        const wrap = document.createElement('div');
+        wrap.className = 'wendy-tg-file';
+
+        const isBusyFile = m.status === 'downloading' || m.status === 'uploading';
+        const circle = document.createElement('button');
+        circle.type = 'button';
+        const apk = isApkFile(m.filename);
+        circle.className = `wendy-tg-circle${m.downloaded ? (apk ? ' is-apk' : ' is-ready') : ''}`;
+        if (isBusyFile) {
+          circle.appendChild(createProgressRingEl(m.progress, m.status === 'uploading' ? '↑' : '↓'));
+        } else if (m.downloaded) {
+          circle.textContent = apk && isMobile ? '⚙' : '📄';
+          circle.title = apk && isMobile ? 'Установить APK' : 'Открыть файл';
+        } else {
+          circle.textContent = '↓';
+          circle.title = 'Скачать файл';
         }
 
+        const triggerFileAction = () => {
+          triggerHaptic(10);
+          if (!m.downloaded && isImageFile(m.filename, m.mimeType)) openViewer(m);
+          else adapter.downloadFile(m.id, m.url, m.filename, false);
+        };
+        circle.addEventListener('click', (e) => { e.stopPropagation(); triggerFileAction(); });
+        item.addEventListener('click', triggerFileAction);
+
+        const body = document.createElement('div');
+        body.className = 'wendy-tg-file-body';
+
+        const topRow = document.createElement('div');
+        topRow.className = 'wendy-tg-file-top';
         const fn = document.createElement('div');
         fn.className = 'wendy-msg-filename';
-        fn.textContent = m.filename || (isImageFile(m.filename, m.mimeType) ? 'Фото' : 'Файл');
-        fileRow.appendChild(fn);
-        box.appendChild(fileRow);
+        fn.textContent = m.filename || 'Файл';
+        const dots = document.createElement('button');
+        dots.type = 'button';
+        dots.className = 'wendy-msg-dots';
+        dots.textContent = '⋯';
+        dots.setAttribute('aria-label', 'Действия');
+        dots.addEventListener('click', (e) => { e.stopPropagation(); ctxMenu.open(m); });
+        topRow.append(fn, dots);
 
-        const meta = document.createElement('div');
-        meta.className = 'wendy-msg-meta';
-        const info = document.createElement('span');
+        const foot = document.createElement('div');
+        foot.className = 'wendy-tg-file-foot';
+        const sub = document.createElement('span');
+        sub.className = `wendy-tg-sub${m.downloaded ? ' is-ready' : ''}`;
+        const extLabel = getFileExtBadge(m.filename);
         const sizeTxt = formatBytes(m.size);
-        const dlLabel = m.downloaded ? 'скачано' : '';
-        if (m.downloaded) info.className = 'wendy-downloaded-pill';
-        info.textContent = [sizeTxt, dlLabel, formatTime(m.timestamp)].filter(Boolean).join(' · ');
-        meta.appendChild(info);
+        const stateTxt = isBusyFile
+          ? `${m.progress || 0}%`
+          : (m.downloaded ? (apk && isMobile ? 'установить' : 'готово') : extLabel);
+        sub.textContent = [sizeTxt, stateTxt].filter(Boolean).join(' · ');
+        const tm = document.createElement('span');
+        tm.className = 'wendy-msg-time';
+        tm.textContent = formatTime(m.timestamp);
+        foot.append(sub, tm);
 
-        if (m.status === 'downloading' || m.status === 'uploading') {
-          meta.appendChild(createProgressRingEl(m.progress, m.status === 'uploading' ? '↑' : '↓'));
-        } else if (m.downloaded || m.url) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `btn btn-compact ${m.downloaded ? 'btn-accent' : 'btn-surface'}`;
-          if (m.downloaded) {
-            btn.textContent = isApkFile(m.filename) && isMobile ? 'Установить' : 'Открыть';
-          } else {
-            btn.textContent = isImageFile(m.filename, m.mimeType) ? 'Смотреть' : 'Скачать';
-          }
-          btn.addEventListener('click', () => {
-            triggerHaptic(10);
-            if (!m.downloaded && isImageFile(m.filename, m.mimeType)) openViewer(m);
-            else adapter.downloadFile(m.id, m.url, m.filename, false);
-          });
-          meta.appendChild(btn);
-        }
-        box.appendChild(meta);
-        item.appendChild(box);
+        body.append(topRow, foot);
+        wrap.append(circle, body);
+        item.appendChild(wrap);
       } else {
-        const txt = document.createElement('div');
+        const row = document.createElement('div');
+        row.className = 'wendy-msg-text-row';
+        const txt = document.createElement('span');
         txt.className = 'wendy-msg-text';
         txt.textContent = m.text || '';
-        const meta = document.createElement('div');
-        meta.className = 'wendy-msg-meta';
-        meta.style.justifyContent = 'flex-end';
-        meta.textContent = `${m.status === 'sending' ? 'отправка… · ' : ''}${formatTime(m.timestamp)}`;
-        item.append(txt, meta);
+        const tm = document.createElement('span');
+        tm.className = 'wendy-msg-time';
+        tm.textContent = `${m.status === 'sending' ? 'отправка… ' : ''}${formatTime(m.timestamp)}`;
+        row.append(txt, tm);
+        item.appendChild(row);
       }
-      return item;
-    }));
+      nodes.push(item);
+    }
+
+    roomMsgs.replaceChildren(...nodes);
     if (stick) roomMsgs.scrollTop = roomMsgs.scrollHeight;
   }
 

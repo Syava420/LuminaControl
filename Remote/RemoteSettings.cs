@@ -139,6 +139,17 @@ public static class RemoteSettings
             .TrimEnd('=');
     }
 
+    public static bool IsVirtualOrVpnAdapter(NetworkInterface ni)
+    {
+        if (ni.OperationalStatus != OperationalStatus.Up)
+            return true;
+        if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+            ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+            return true;
+        string combined = $"{ni.Name} {ni.Description}".ToLowerInvariant();
+        return VirtualKeywords.Any(k => combined.Contains(k, StringComparison.Ordinal));
+    }
+
     public static List<NetworkAdapterOption> GetLanAdapters()
     {
         var results = new List<NetworkAdapterOption>();
@@ -147,14 +158,7 @@ public static class RemoteSettings
         {
             foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (ni.OperationalStatus != OperationalStatus.Up)
-                    continue;
-                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
-                    ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
-                    continue;
-
-                string combined = $"{ni.Name} {ni.Description}".ToLowerInvariant();
-                if (VirtualKeywords.Any(k => combined.Contains(k, StringComparison.Ordinal)))
+                if (IsVirtualOrVpnAdapter(ni))
                     continue;
 
                 IPInterfaceProperties props;
