@@ -1,5 +1,5 @@
 /*
- * Isolated UI helpers for WendyDrop bridge: SVG circular progress ring and message context menu.
+ * Isolated UI helpers for WendyDrop bridge: SVG circular progress ring, gestures, and message context menu.
  */
 export function isApkFile(name) {
   return /\.apk$/i.test(String(name || '').trim());
@@ -8,6 +8,61 @@ export function isApkFile(name) {
 export function isImageFile(name, mime) {
   if (String(mime || '').toLowerCase().startsWith('image/')) return true;
   return /\.(jpe?g|png|gif|webp|bmp|heic|avif)$/i.test(String(name || '').trim());
+}
+
+export function getFileExtBadge(name) {
+  const m = String(name || '').trim().match(/\.([a-z0-9]{1,5})$/i);
+  return m ? m[1].toUpperCase() : 'FILE';
+}
+
+export function triggerHaptic(ms = 12) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(ms);
+  } catch {}
+}
+
+export function attachSwipeDownClose(handleEl, targetEl, onClose) {
+  if (!handleEl || !targetEl) return;
+  let startY = 0;
+  let deltaY = 0;
+  let tracking = false;
+
+  handleEl.addEventListener('pointerdown', (e) => {
+    if (e.button && e.button !== 0) return;
+    startY = e.clientY;
+    deltaY = 0;
+    tracking = true;
+    targetEl.style.transition = 'none';
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!tracking) return;
+    const dy = e.clientY - startY;
+    if (dy > 0) {
+      deltaY = dy;
+      targetEl.style.transform = `translate3d(0, ${Math.min(260, dy)}px, 0)`;
+    } else {
+      deltaY = 0;
+      targetEl.style.transform = '';
+    }
+  }, { passive: true });
+
+  const endDrag = () => {
+    if (!tracking) return;
+    tracking = false;
+    targetEl.style.transition = '';
+    if (deltaY > 72) {
+      targetEl.style.transform = '';
+      triggerHaptic(10);
+      onClose();
+    } else {
+      targetEl.style.transform = '';
+    }
+    deltaY = 0;
+  };
+
+  window.addEventListener('pointerup', endDrag, { passive: true });
+  window.addEventListener('pointercancel', endDrag, { passive: true });
 }
 
 export function createProgressRingEl(percent, labelText) {
@@ -22,8 +77,8 @@ export function createProgressRingEl(percent, labelText) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 22 22');
-  svg.setAttribute('width', '20');
-  svg.setAttribute('height', '20');
+  svg.setAttribute('width', '18');
+  svg.setAttribute('height', '18');
   svg.setAttribute('class', `wendy-ring-svg${spinClass}`);
   svg.setAttribute('aria-hidden', 'true');
 
@@ -56,6 +111,7 @@ export function attachMessageContextMenu(shellEl, callbacks) {
   menu.hidden = true;
   menu.innerHTML = `
     <div class="wendy-ctx-sheet" role="menu" aria-label="Действия с сообщением">
+      <div class="wendy-sheet-grab" aria-hidden="true"></div>
       <div id="wendyCtxTitle" class="wendy-ctx-title">Сообщение</div>
       <div id="wendyCtxList" class="wendy-ctx-list"></div>
       <button id="wendyCtxCancel" type="button" class="btn btn-surface btn-compact wendy-ctx-cancel">Отмена</button>
@@ -63,6 +119,7 @@ export function attachMessageContextMenu(shellEl, callbacks) {
   `;
   shellEl.appendChild(menu);
 
+  const sheetEl = menu.querySelector('.wendy-ctx-sheet');
   const titleEl = menu.querySelector('#wendyCtxTitle');
   const listEl = menu.querySelector('#wendyCtxList');
   const cancelBtn = menu.querySelector('#wendyCtxCancel');
@@ -70,18 +127,20 @@ export function attachMessageContextMenu(shellEl, callbacks) {
   const close = () => { menu.hidden = true; };
   menu.addEventListener('click', (e) => { if (e.target === menu) close(); });
   cancelBtn?.addEventListener('click', close);
+  attachSwipeDownClose(sheetEl, sheetEl, close);
 
   function addItem(label, cls, fn) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `wendy-ctx-item${cls ? ` ${cls}` : ''}`;
     btn.textContent = label;
-    btn.addEventListener('click', () => { close(); fn(); });
+    btn.addEventListener('click', () => { triggerHaptic(8); close(); fn(); });
     listEl.appendChild(btn);
   }
 
   function open(msg) {
     if (!msg || !listEl || !titleEl) return;
+    triggerHaptic(14);
     listEl.replaceChildren();
     if (msg.type === 'file') {
       titleEl.textContent = msg.filename || 'Файл';
@@ -90,6 +149,9 @@ export function attachMessageContextMenu(shellEl, callbacks) {
         addItem(primaryLabel, '', () => callbacks.onPrimaryFileAction(msg));
       } else if (msg.url) {
         addItem('Скачать', '', () => callbacks.onPrimaryFileAction(msg));
+      }
+      if (callbacks.onShareFile && (msg.downloaded || msg.url)) {
+        addItem('Поделиться', '', () => callbacks.onShareFile(msg));
       }
       if (msg.url) {
         addItem('Скачать заново', '', () => callbacks.onRedownload(msg));

@@ -2,7 +2,15 @@
  * Optional isolated WendyDrop compatibility client UI (Android WebView + PC DropWindow).
  * Safe no-op on external chatOnly browsers without WendyDrop bridge access.
  */
-import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile } from '/wendy-actions.js';
+import {
+  attachMessageContextMenu,
+  attachSwipeDownClose,
+  createProgressRingEl,
+  getFileExtBadge,
+  isApkFile,
+  isImageFile,
+  triggerHaptic
+} from '/wendy-actions.js';
 
 (async function initWendyDropBridge() {
   const native = window.WendyNative || null;
@@ -213,6 +221,13 @@ import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile 
       if (native) native.downloadFile?.(id || '', url || '', filename || '', Boolean(force));
       else apiJson('/api/wendy/download', { id: id || '', url: url || '', filename: filename || '', force: Boolean(force) }).then(() => adapter.refreshState());
     },
+    shareFile(id, url, filename) {
+      if (native && typeof native.shareFile === 'function') {
+        native.shareFile(id || '', url || '', filename || '');
+      } else {
+        adapter.downloadFile(id, url, filename, false);
+      }
+    },
     resolveImgUrl(rawUrl) {
       if (native || !rawUrl || rawUrl.startsWith('/')) return rawUrl;
       return `/api/wendy/proxy-file${authQuery(`url=${encodeURIComponent(rawUrl)}`)}`;
@@ -226,9 +241,14 @@ import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile 
   const ctxMenu = attachMessageContextMenu(roomShell, {
     allowApkInstall: isMobile,
     onPrimaryFileAction: (m) => adapter.downloadFile(m.id, m.url, m.filename, false),
+    onShareFile: isMobile ? (m) => adapter.shareFile(m.id, m.url, m.filename) : null,
     onRedownload: (m) => adapter.downloadFile(m.id, m.url, m.filename, true),
     onCopyText: copyValue,
     onDelete: (m) => adapter.deleteMessage(m.id)
+  });
+
+  attachSwipeDownClose(viewer, viewer, () => {
+    if (viewer) viewer.hidden = true;
   });
 
   function formatBytes(n) {
@@ -382,10 +402,20 @@ import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile 
           box.appendChild(img);
         }
 
+        const fileRow = document.createElement('div');
+        fileRow.className = 'wendy-file-row';
+        if (!isImageFile(m.filename, m.mimeType)) {
+          const badge = document.createElement('div');
+          badge.className = `wendy-file-badge${isApkFile(m.filename) ? ' is-apk' : ''}`;
+          badge.textContent = getFileExtBadge(m.filename);
+          fileRow.appendChild(badge);
+        }
+
         const fn = document.createElement('div');
         fn.className = 'wendy-msg-filename';
-        fn.textContent = isImageFile(m.filename, m.mimeType) ? (m.filename || 'Фото') : `📄 ${m.filename || 'Файл'}`;
-        box.appendChild(fn);
+        fn.textContent = m.filename || (isImageFile(m.filename, m.mimeType) ? 'Фото' : 'Файл');
+        fileRow.appendChild(fn);
+        box.appendChild(fileRow);
 
         const meta = document.createElement('div');
         meta.className = 'wendy-msg-meta';
@@ -408,6 +438,7 @@ import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile 
             btn.textContent = isImageFile(m.filename, m.mimeType) ? 'Смотреть' : 'Скачать';
           }
           btn.addEventListener('click', () => {
+            triggerHaptic(10);
             if (!m.downloaded && isImageFile(m.filename, m.mimeType)) openViewer(m);
             else adapter.downloadFile(m.id, m.url, m.filename, false);
           });
@@ -509,6 +540,7 @@ import { attachMessageContextMenu, createProgressRingEl, isApkFile, isImageFile 
     e.preventDefault();
     const msg = (textInput?.value || '').trim();
     if (!msg) return;
+    triggerHaptic(8);
     if (await adapter.sendText(msg)) textInput.value = '';
   });
 
