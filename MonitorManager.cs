@@ -267,8 +267,9 @@ public static class MonitorManager
     {
         var monitors = new List<IMonitor>();
 
-        // 0. Map Windows GDI display names by PnP ID for accurate per-screen gamma control
+        // 0. Map Windows GDI display names by PnP ID for accurate per-screen gamma control & EDID naming
         var pnpToDisplay = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var displayToPnp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var verifiedInternalDevices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string fallbackPrimaryDisplay = @"\\.\DISPLAY1";
         try
@@ -286,13 +287,26 @@ public static class MonitorManager
                     {
                         string? pnp = Remote.DisplayTopologyController.ExtractPnpSegment(monDev.DeviceID);
                         if (!string.IsNullOrEmpty(pnp))
+                        {
                             pnpToDisplay[pnp] = mi.szDevice;
+                            displayToPnp[mi.szDevice] = pnp;
+                        }
                     }
                 }
                 return true;
             }, IntPtr.Zero);
         }
         catch { }
+
+        var pnpToFriendlyName = ReadWmiMonitorNames();
+        var displayToFriendlyName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in displayToPnp)
+        {
+            if (pnpToFriendlyName.TryGetValue(kv.Key, out string? friendly))
+            {
+                displayToFriendlyName[kv.Value] = friendly;
+            }
+        }
 
         // 1. Discover internal laptop monitors via WMI
         try
@@ -329,7 +343,7 @@ public static class MonitorManager
         List<IMonitor> externalMonitors = [];
         for (int attempt = 0; attempt <= retryDelaysMs.Length; attempt++)
         {
-            externalMonitors = ProbeExternalMonitors(verifiedInternalDevices, out bool pendingExternalProbe);
+            externalMonitors = ProbeExternalMonitors(verifiedInternalDevices, displayToFriendlyName, out bool pendingExternalProbe);
             if (!pendingExternalProbe || attempt == retryDelaysMs.Length)
                 break;
 
@@ -342,10 +356,64 @@ public static class MonitorManager
         return monitors;
     }
 
-    private static List<IMonitor> ProbeExternalMonitors(HashSet<string> verifiedInternalDevices, out bool pendingExternalProbe)
+    private static Dictionary<string, string> ReadWmiMonitorNames()
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(new ManagementScope(@"root\wmi"), new SelectQuery("WmiMonitorID"));
+            using var collection = searcher.Get();
+            foreach (var o in collection)
+            {
+                if (o is not ManagementObject mObj) continue;
+                string? pnp = Remote.DisplayTopologyController.ExtractPnpSegment(mObj["InstanceName"]?.ToString());
+                if (string.IsNullOrEmpty(pnp)) continue;
+
+                string friendly = DecodeWmiString(mObj["UserFriendlyName"]);
+                if (!IsGenericMonitorDescription(friendly))
+                {
+                    names[pnp] = friendly;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"MonitorManager: WmiMonitorID query failed: {ex.Message}");
+        }
+        return names;
+    }
+
+    private static string DecodeWmiString(object? raw)
+    {
+        if (raw is not ushort[] codes || codes.Length == 0) return string.Empty;
+        var chars = new char[codes.Length];
+        int len = 0;
+        foreach (ushort code in codes)
+        {
+            if (code == 0) break;
+            chars[len++] = (char)code;
+        }
+        return len == 0 ? string.Empty : new string(chars, 0, len).Trim();
+    }
+
+    private static bool IsGenericMonitorDescription(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return true;
+        string trimmed = name.Trim();
+        return trimmed.Equals("Generic PnP Monitor", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("Generic Non-PnP Monitor", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("Универсальный монитор PnP", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("Универсальный монитор не PnP", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static List<IMonitor> ProbeExternalMonitors(
+        HashSet<string> verifiedInternalDevices,
+        Dictionary<string, string> displayToFriendlyName,
+        out bool pendingExternalProbe)
     {
         var result = new List<IMonitor>();
         bool needsRetry = false;
+        int fallbackCounter = 0;
 
         try
         {
@@ -364,10 +432,20 @@ public static class MonitorManager
                     {
                         for (int i = 0; i < numPhysicalMonitors; i++)
                         {
-                            var description = physicalMonitors[i].szPhysicalMonitorDescription;
-                            if (string.IsNullOrEmpty(description))
+                            var rawDesc = physicalMonitors[i].szPhysicalMonitorDescription?.Trim();
+                            string description;
+                            if (!IsGenericMonitorDescription(rawDesc))
                             {
-                                description = $"Внешний монитор {index + 1}";
+                                description = rawDesc!;
+                            }
+                            else if (displayToFriendlyName.TryGetValue(gdiDevice, out string? edidName) && !IsGenericMonitorDescription(edidName))
+                            {
+                                description = edidName;
+                            }
+                            else
+                            {
+                                fallbackCounter++;
+                                description = fallbackCounter == 1 ? "Внешний монитор" : $"Внешний монитор {fallbackCounter}";
                             }
 
                             if (MonitorApiHelper.GetMonitorBrightness(physicalMonitors[i].hPhysicalMonitor, out _, out var cur, out _))

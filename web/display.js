@@ -14,7 +14,15 @@ export function initDisplayControls({ sendReliable, syncSliderVisual, getNightWa
   const draggingMonitors = new Set();
   let nightEnabled = false;
   let currentWarmth = 55;
+  let currentDisplayMode = null;
+  let latestMonitors = [];
   let switchLockTimer = null;
+
+  function isMonitorActive(m) {
+    if (currentDisplayMode === 'external' && m.isInternal) return false;
+    if (currentDisplayMode === 'internal' && !m.isInternal) return false;
+    return true;
+  }
 
   function applySliderState(slider, valEl, num) {
     slider.value = String(num);
@@ -25,36 +33,63 @@ export function initDisplayControls({ sendReliable, syncSliderVisual, getNightWa
     valEl.dataset.night = num < 0 ? 'true' : 'false';
   }
 
+  function applyMonitorRowState(row, m) {
+    const slider = row.querySelector('input[type="range"]');
+    const badge = row.querySelector('.value-badge');
+    if (!slider || !badge) return;
+
+    const active = isMonitorActive(m);
+    row.classList.toggle('is-inactive', !active);
+    slider.disabled = !active;
+
+    if (!active) {
+      slider.value = String(Number(m.brightness ?? 50));
+      slider.dataset.night = 'false';
+      syncSliderVisual(slider, 'Экран отключён');
+      badge.textContent = 'Отключён';
+      badge.dataset.night = 'false';
+      return;
+    }
+
+    applySliderState(slider, badge, Number(m.brightness ?? 50));
+  }
+
+  function syncMonitorActivity() {
+    if (!Array.isArray(latestMonitors) || latestMonitors.length === 0) return;
+    for (const m of latestMonitors) {
+      if (draggingMonitors.has(m.id)) continue;
+      const row = monitorsListEl.querySelector(`[data-monitor-id="${CSS.escape(m.id)}"]`);
+      if (row) applyMonitorRowState(row, m);
+    }
+  }
+
   function renderMonitors(monitors, linked) {
     linkedBadgeEl.hidden = !linked;
+    latestMonitors = Array.isArray(monitors) ? monitors : [];
 
-    if (!Array.isArray(monitors) || monitors.length === 0) {
+    if (latestMonitors.length === 0) {
       monitorsListEl.innerHTML = '<p class="muted-note">Мониторы не найдены</p>';
       return;
     }
 
     const existingIds = [...monitorsListEl.querySelectorAll('[data-monitor-id]')].map(el => el.dataset.monitorId);
-    const incomingIds = monitors.map(m => m.id);
+    const incomingIds = latestMonitors.map(m => m.id);
     const sameStructure =
       existingIds.length === incomingIds.length &&
       existingIds.every((id, i) => id === incomingIds[i]);
 
     if (sameStructure) {
-      for (const m of monitors) {
+      for (const m of latestMonitors) {
         if (draggingMonitors.has(m.id)) continue;
         const row = monitorsListEl.querySelector(`[data-monitor-id="${CSS.escape(m.id)}"]`);
         if (!row) continue;
-        const slider = row.querySelector('input[type="range"]');
-        const badge = row.querySelector('.value-badge');
-        if (slider && badge) {
-          applySliderState(slider, badge, Number(m.brightness ?? 50));
-        }
+        applyMonitorRowState(row, m);
       }
       return;
     }
 
     monitorsListEl.replaceChildren();
-    for (const m of monitors) {
+    for (const m of latestMonitors) {
       const row = document.createElement('div');
       row.className = 'monitor-row';
       row.dataset.monitorId = m.id;
@@ -77,12 +112,12 @@ export function initDisplayControls({ sendReliable, syncSliderVisual, getNightWa
       slider.max = '100';
       slider.step = '1';
       slider.setAttribute('aria-label', `Яркость: ${m.name}`);
-      applySliderState(slider, val, Number(m.brightness ?? 50));
 
       let lastSent = 0;
       let pendingTimer = null;
 
       const pushBrightness = () => {
+        if (slider.disabled) return;
         const num = Number(slider.value);
         sendReliable(
           { type: 'brightness', id: m.id, value: num },
@@ -91,7 +126,9 @@ export function initDisplayControls({ sendReliable, syncSliderVisual, getNightWa
         ).catch(() => {});
       };
 
-      slider.addEventListener('pointerdown', () => draggingMonitors.add(m.id));
+      slider.addEventListener('pointerdown', () => {
+        if (!slider.disabled) draggingMonitors.add(m.id);
+      });
       const endDrag = () => {
         if (draggingMonitors.has(m.id)) {
           draggingMonitors.delete(m.id);
@@ -102,6 +139,7 @@ export function initDisplayControls({ sendReliable, syncSliderVisual, getNightWa
       slider.addEventListener('pointercancel', endDrag);
 
       slider.addEventListener('input', () => {
+        if (slider.disabled) return;
         const num = Number(slider.value);
         applySliderState(slider, val, num);
         const now = performance.now();
@@ -118,6 +156,7 @@ export function initDisplayControls({ sendReliable, syncSliderVisual, getNightWa
       });
 
       row.append(meta, slider);
+      applyMonitorRowState(row, m);
       monitorsListEl.append(row);
     }
   }
@@ -133,6 +172,7 @@ export function initDisplayControls({ sendReliable, syncSliderVisual, getNightWa
 
   function renderDisplayMode(display) {
     if (!display) return;
+    currentDisplayMode = display.mode || null;
     const canSwitch = display.canSwitch !== false;
     if (displayModeRow) {
       displayModeRow.classList.toggle('is-single', !canSwitch);
@@ -143,6 +183,7 @@ export function initDisplayControls({ sendReliable, syncSliderVisual, getNightWa
       btn.setAttribute('aria-pressed', String(active));
       btn.disabled = !canSwitch && btn.dataset.displayMode !== display.mode;
     }
+    syncMonitorActivity();
   }
 
   function renderPowerProfile(profile) {

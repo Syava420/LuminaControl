@@ -407,12 +407,19 @@ async function refreshHttpState() {
   } catch {}
 }
 
+function formatVolumeBadge(volume, muted) {
+  return muted ? `${volume}% · Mute` : `${volume}%`;
+}
+
 function renderAudio(audio) {
   if (!audio) return;
   currentMuted = Boolean(audio.muted);
   muteBtn.setAttribute('aria-pressed', String(currentMuted));
-  muteIconOn.hidden = currentMuted;
-  muteIconOff.hidden = !currentMuted;
+  muteBtn.setAttribute('aria-label', currentMuted ? 'Включить звук' : 'Выключить звук');
+  muteIconOn.toggleAttribute('hidden', currentMuted);
+  muteIconOff.toggleAttribute('hidden', !currentMuted);
+  volumeSlider.dataset.muted = currentMuted ? 'true' : 'false';
+  volumeValueEl.dataset.muted = currentMuted ? 'true' : 'false';
 
   if (audio.deviceName) {
     devicesApi?.setAudioDeviceLabel(audio.deviceName);
@@ -420,9 +427,12 @@ function renderAudio(audio) {
 
   if (!isDraggingVolume) {
     volumeSlider.value = String(audio.volume ?? 50);
-    syncSliderVisual(volumeSlider);
-    volumeValueEl.textContent = currentMuted ? 'Mute' : `${volumeSlider.value}%`;
   }
+  syncSliderVisual(
+    volumeSlider,
+    currentMuted ? `${volumeSlider.value}%, звук выключен` : `${volumeSlider.value}%`
+  );
+  volumeValueEl.textContent = formatVolumeBadge(volumeSlider.value, currentMuted);
 }
 
 function renderTimer(timer) {
@@ -734,8 +744,11 @@ volumeSlider.addEventListener('pointerup', endVolumeDrag);
 volumeSlider.addEventListener('pointercancel', endVolumeDrag);
 
 volumeSlider.addEventListener('input', () => {
-  syncSliderVisual(volumeSlider);
-  volumeValueEl.textContent = `${volumeSlider.value}%`;
+  syncSliderVisual(
+    volumeSlider,
+    currentMuted ? `${volumeSlider.value}%, звук выключен` : `${volumeSlider.value}%`
+  );
+  volumeValueEl.textContent = formatVolumeBadge(volumeSlider.value, currentMuted);
   const now = performance.now();
   clearTimeout(volTimer);
   if (now - lastVolSent >= 45) {
@@ -751,6 +764,7 @@ volumeSlider.addEventListener('input', () => {
 
 muteBtn.addEventListener('click', () => {
   haptic();
+  renderAudio({ muted: !currentMuted, volume: Number(volumeSlider.value) });
   sendReliable({ type: 'mute' }, '/api/audio/mute', {}).catch(() => {});
 });
 

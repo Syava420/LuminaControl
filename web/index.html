@@ -144,14 +144,8 @@
           <button type="button" class="btn btn-surface" data-power="display_off">
             <span>Потушить экран</span>
           </button>
-          <button type="button" class="btn btn-warn" data-power-confirm="sleep" data-confirm-title="Перевести ПК в сон?" data-confirm-desc="Экран погаснет, компьютер перейдёт в спящий режим." data-confirm-btn="Усыпить">
+          <button type="button" class="btn btn-surface" data-power-confirm="sleep" data-confirm-title="Перевести ПК в сон?" data-confirm-desc="Экран погаснет, компьютер перейдёт в спящий режим." data-confirm-btn="Усыпить">
             <span>Сон</span>
-          </button>
-          <button type="button" class="btn btn-warn" data-power-confirm="restart" data-confirm-title="Перезагрузить ПК?" data-confirm-desc="Несохранённые данные в открытых программах могут потеряться." data-confirm-btn="Перезагрузить">
-            <span>Перезапуск</span>
-          </button>
-          <button type="button" class="btn btn-danger" data-power-confirm="shutdown" data-confirm-title="Выключить компьютер?" data-confirm-desc="Компьютер полностью выключится и закроет все программы." data-confirm-btn="Выключить">
-            <span>Выкл ПК</span>
           </button>
         </div>
 
@@ -166,10 +160,10 @@
 
         <div class="timer-block">
           <div class="timer-top">
-            <span class="timer-caption">Таймер сна</span>
+            <span class="timer-caption">Таймер</span>
             <div class="segmented" role="group" aria-label="Действие таймера">
               <button type="button" class="seg-btn is-active" data-timer-mode="sleep" aria-pressed="true">Сон</button>
-              <button type="button" class="seg-btn" data-timer-mode="shutdown" aria-pressed="false">Выкл</button>
+              <button type="button" class="seg-btn" data-timer-mode="shutdown" aria-pressed="false">Выкл ПК</button>
             </div>
           </div>
           <div id="timerActiveBanner" class="timer-banner" hidden>
@@ -182,6 +176,17 @@
             <button type="button" class="btn btn-subtle" data-timer-mins="60">60 мин</button>
           </div>
         </div>
+
+        <div class="power-danger-block">
+          <div class="power-grid">
+            <button type="button" class="btn btn-warn" data-power-confirm="restart" data-confirm-title="Перезагрузить ПК?" data-confirm-desc="Несохранённые данные в открытых программах могут потеряться." data-confirm-btn="Перезагрузить">
+              <span>Перезапуск</span>
+            </button>
+            <button type="button" class="btn btn-danger" data-power-confirm="shutdown" data-confirm-title="Выключить компьютер?" data-confirm-desc="Компьютер полностью выключится и закроет все программы." data-confirm-btn="Выключить">
+              <span>Выкл ПК</span>
+            </button>
+          </div>
+        </div>
       </article>
 
       <article class="card" id="rgbRemoteCard">
@@ -192,8 +197,13 @@
           </div>
           <button id="rgbToggleBtn" type="button" class="pill-btn" aria-pressed="false">Выключить</button>
         </div>
-        <div id="rgbPresetsList" class="rgb-presets-row" role="group" aria-label="Пресеты подсветки"></div>
-        <a id="rgbOpenEditorLink" class="btn btn-surface rgb-editor-link" href="/rgb">Настроить цвета клавиш</a>
+        <details id="rgbDetails" class="rgb-disclosure">
+          <summary class="rgb-disclosure-summary">Пресеты и цвета клавиш</summary>
+          <div class="rgb-disclosure-body">
+            <div id="rgbPresetsList" class="rgb-presets-row" role="group" aria-label="Пресеты подсветки"></div>
+            <a id="rgbOpenEditorLink" class="btn btn-surface rgb-editor-link" href="/rgb">Настроить цвета клавиш</a>
+          </div>
+        </details>
       </article>
     </section>
 

@@ -1,8 +1,21 @@
 export function initRgbRemote({ sendReliable, haptic, showToast, getToken }) {
   const statusBadge = document.getElementById('rgbStatusBadge');
   const toggleBtn = document.getElementById('rgbToggleBtn');
+  const detailsEl = document.getElementById('rgbDetails');
   const presetsWrap = document.getElementById('rgbPresetsList');
   const openEditorLink = document.getElementById('rgbOpenEditorLink');
+
+  const RGB_EXPANDED_KEY = 'lumina_rgb_expanded';
+  if (detailsEl) {
+    try {
+      detailsEl.open = localStorage.getItem(RGB_EXPANDED_KEY) === '1';
+    } catch {}
+    detailsEl.addEventListener('toggle', () => {
+      try {
+        localStorage.setItem(RGB_EXPANDED_KEY, detailsEl.open ? '1' : '0');
+      } catch {}
+    });
+  }
 
   let currentRgb = null;
 
