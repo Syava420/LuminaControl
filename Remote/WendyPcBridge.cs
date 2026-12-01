@@ -678,17 +678,7 @@ public sealed class WendyPcBridge : IDisposable
         {
             try
             {
-                try
-                {
-                    _udpClient = new UdpClient(AddressFamily.InterNetwork);
-                    _udpClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                    _udpClient.EnableBroadcast = true;
-                    _udpClient.Client.Bind(new IPEndPoint(IPAddress.Any, UdpPort));
-                }
-                catch
-                {
-                    _udpClient = new UdpClient(0) { EnableBroadcast = true };
-                }
+                _udpClient = new UdpClient(0) { EnableBroadcast = true };
 
                 long lastProbe = 0;
                 while (!ct.IsCancellationRequested && Environment.TickCount64 < _discoveryExpiresTickMs)
