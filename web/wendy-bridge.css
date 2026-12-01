@@ -157,10 +157,20 @@
   flex: 1 1 auto;
 }
 
+.wendy-room-dialog :where(button, input) {
+  min-block-size: 0;
+}
+
 .wendy-room-head .conn-avatar {
   border-radius: 50%;
   width: 36px;
   height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  max-width: 36px;
+  max-height: 36px;
+  flex: 0 0 36px;
+  aspect-ratio: 1 / 1;
   font-size: 12px;
   font-weight: 700;
   background: rgba(59, 130, 246, 0.2);
@@ -176,10 +186,16 @@
 }
 
 .wendy-circle-btn {
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  max-width: 36px;
+  max-height: 36px;
+  flex: 0 0 36px;
+  aspect-ratio: 1 / 1;
   padding: 0;
+  line-height: 1;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.07);
@@ -199,11 +215,16 @@
   width: 40px;
   height: 40px;
   min-width: 40px;
+  min-height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  flex: 0 0 40px;
 }
 
 .wendy-leave-btn {
-  height: 34px;
-  padding: 0 13px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
   border-radius: 999px;
   font-size: 12.5px;
   font-weight: 600;
@@ -350,19 +371,23 @@
 }
 
 .wendy-tg-circle {
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  flex: 0 0 40px;
+  aspect-ratio: 1 / 1;
   border-radius: 50%;
-  flex-shrink: 0;
   border: 0;
   background: #4b78ff;
   color: #ffffff;
   display: grid;
   place-items: center;
   cursor: pointer;
-  font-size: 16px;
-  font-weight: 700;
   padding: 0;
+  line-height: 1;
   transition: transform 0.12s ease, background-color 0.16s ease;
 }
 
@@ -409,11 +434,17 @@
   border: 0;
   background: transparent;
   color: rgba(220, 228, 244, 0.55);
-  padding: 0 2px;
+  width: 24px;
+  height: 22px;
+  min-height: 22px;
+  min-width: 24px;
+  padding: 0;
   font-size: 15px;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
+  display: grid;
+  place-items: center;
 }
 
 .wendy-tg-file-foot {

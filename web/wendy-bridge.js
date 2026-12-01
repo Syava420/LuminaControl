@@ -10,6 +10,7 @@ import {
   createProgressRingEl,
   createSvgIcon,
   getFileExtBadge,
+  getFileIconKind,
   isApkFile,
   isImageFile,
   triggerHaptic
@@ -461,7 +462,7 @@ import {
         if (isBusyFile) {
           circle.appendChild(createProgressRingEl(m.progress, m.status === 'uploading' ? '↑' : '↓'));
         } else if (m.downloaded) {
-          circle.appendChild(createSvgIcon(apk && isMobile ? 'apk' : 'doc', 19));
+          circle.appendChild(createSvgIcon(getFileIconKind(m.filename, m.mimeType), 20));
           circle.title = apk && isMobile ? 'Установить APK' : 'Открыть файл';
         } else {
           circle.appendChild(createSvgIcon('download', 19));

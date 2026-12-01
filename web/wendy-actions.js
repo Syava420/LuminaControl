@@ -21,6 +21,18 @@ export function triggerHaptic(ms = 12) {
   } catch {}
 }
 
+export function getFileIconKind(name, mime) {
+  const n = String(name || '').trim().toLowerCase();
+  const m = String(mime || '').trim().toLowerCase();
+  if (/\.apk$/.test(n)) return 'apk';
+  if (/\.(zip|rar|7z|tar|gz|bz2|xz)$/.test(n)) return 'archive';
+  if (m.startsWith('video/') || /\.(mp4|mkv|mov|webm|avi|3gp)$/.test(n)) return 'video';
+  if (m.startsWith('audio/') || /\.(mp3|wav|ogg|flac|m4a|aac|opus)$/.test(n)) return 'audio';
+  if (m.startsWith('image/') || /\.(jpe?g|png|gif|webp|bmp|heic|avif|svg)$/.test(n)) return 'image';
+  if (/\.(js|ts|jsx|tsx|json|html|css|py|cs|kt|java|xml|yml|yaml|md|txt|log)$/.test(n)) return 'code';
+  return 'doc';
+}
+
 export function createSvgIcon(kind, size = 18) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -46,14 +58,45 @@ export function createSvgIcon(kind, size = 18) {
       add('path', { d: 'M7 11l5 5 5-5' });
       add('path', { d: 'M5 19h14' });
       break;
-    case 'doc':
-      add('path', { d: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z' });
-      add('path', { d: 'M14 3v5h5' });
-      break;
     case 'apk':
-      add('rect', { x: '5', y: '8', width: '14', height: '11', rx: '3' });
-      add('path', { d: 'M8 8V6a4 4 0 0 1 8 0v2' });
-      add('path', { d: 'M12 12v4M10 14h4' });
+      // Classic Android head silhouette
+      add('path', { d: 'M5 16a7 7 0 0 1 14 0v2a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-2z' });
+      add('path', { d: 'M8.5 9.8L6.5 6.5' });
+      add('path', { d: 'M15.5 9.8l2-3.3' });
+      add('circle', { cx: '9.5', cy: '14', r: '0.8', fill: 'currentColor', stroke: 'none' });
+      add('circle', { cx: '14.5', cy: '14', r: '0.8', fill: 'currentColor', stroke: 'none' });
+      break;
+    case 'archive':
+      // File archive with zipper teeth
+      add('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' });
+      add('path', { d: 'M14 2v6h6' });
+      add('path', { d: 'M10 12h1M10 15h1M10 18h1M10 9h1' });
+      break;
+    case 'folder':
+      add('path', { d: 'M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z' });
+      break;
+    case 'image':
+      add('rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' });
+      add('circle', { cx: '8.5', cy: '9.5', r: '1.5' });
+      add('path', { d: 'M21 15l-5-5L5 20' });
+      break;
+    case 'video':
+      add('rect', { x: '3', y: '5', width: '18', height: '14', rx: '2' });
+      add('polygon', { points: '10 9 16 12 10 15 10 9', fill: 'currentColor', stroke: 'none' });
+      break;
+    case 'audio':
+      add('path', { d: 'M9 18V5l12-2v13' });
+      add('circle', { cx: '6', cy: '18', r: '3' });
+      add('circle', { cx: '18', cy: '16', r: '3' });
+      break;
+    case 'code':
+      add('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' });
+      add('path', { d: 'M10 13l-2 2 2 2M14 13l2 2-2 2' });
+      break;
+    case 'doc':
+      add('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' });
+      add('path', { d: 'M14 2v6h6' });
+      add('path', { d: 'M8 13h8M8 17h5' });
       break;
     case 'attach':
       add('path', { d: 'M21.44 11.05l-8.49 8.49a5.5 5.5 0 0 1-7.78-7.78l8.49-8.49a3.5 3.5 0 0 1 4.95 4.95l-8.49 8.49a1.5 1.5 0 0 1-2.12-2.12l7.78-7.78' });
@@ -63,9 +106,9 @@ export function createSvgIcon(kind, size = 18) {
       add('path', { d: 'M22 2L15 22l-4-9-9-4 20-7z' });
       break;
     case 'trash':
-      add('path', { d: 'M4 7h16' });
-      add('path', { d: 'M9 7V4h6v3' });
-      add('path', { d: 'M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13' });
+      add('path', { d: 'M3 6h18' });
+      add('path', { d: 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' });
+      add('path', { d: 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6' });
       break;
     case 'edit':
       add('path', { d: 'M12 20h9' });
