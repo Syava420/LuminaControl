@@ -71,6 +71,8 @@ public sealed partial class RemoteServer : IDisposable
             ["/wendy-bridge.css"] = ("web.wendy-bridge.css", "text/css; charset=utf-8"), // WendyDrop bridge
             ["/wendy-bridge.js"] = ("web.wendy-bridge.js", "application/javascript; charset=utf-8"), // WendyDrop bridge
             ["/wendy-actions.js"] = ("web.wendy-actions.js", "application/javascript; charset=utf-8"), // WendyDrop bridge
+            ["/wendy/adapter.js"] = ("web.wendy.adapter.js", "application/javascript; charset=utf-8"), // WendyDrop bridge
+            ["/wendy/render.js"] = ("web.wendy.render.js", "application/javascript; charset=utf-8"), // WendyDrop bridge
             ["/icon-192.png"] = ("web.icon-192.png", "image/png"),
             ["/icon-512.png"] = ("web.icon-512.png", "image/png"),
             ["/apple-touch-icon.png"] = ("web.apple-touch-icon.png", "image/png"),
