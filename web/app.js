@@ -1,4 +1,5 @@
 import { initSettings, attachDialogLightDismissFallback } from './settings.js';
+import { initAdbControl } from './adb.js';
 import { initFullscreen } from './fullscreen.js';
 import { initAxiomPad } from './axiom-pad.js';
 import { initSites } from './sites.js';
@@ -77,6 +78,7 @@ let keyboardApi = null;
 let axiomApi = null;
 let sitesApi = null;
 let settingsApi = null;
+let adbApi = null;
 let dropApi = null;
 
 function syncSliderVisual(slider, customText) {
@@ -354,6 +356,7 @@ function connectWebSocket() {
       else if (msg.type === 'axiom_ack') axiomApi?.handleAck(msg.data);
       else if (msg.type === 'drop') dropApi?.renderState(msg.data);
       else if (msg.type === 'drop_progress') dropApi?.handleProgress(msg.data);
+      else if (msg.type === 'adb') adbApi?.render(msg.data);
       else if (msg.type === 'wendy_update') window.dispatchEvent(new CustomEvent('wendy-server-update', { detail: msg.data }));
       else if (msg.type === 'text_focus') keyboardApi?.handleTextFocus?.(msg.data);
       else if (msg.type === 'find_phone') {
@@ -476,6 +479,7 @@ function applyFullState(state) {
   }
 
   settingsApi?.setElevation(Boolean(state.isElevated));
+  adbApi?.render(state.adb);
   displayApi?.renderMonitors(state.monitors, Boolean(state.linked));
   displayApi?.renderNight(state.night);
   displayApi?.renderDisplayMode(state.display);
@@ -569,11 +573,19 @@ settingsApi = initSettings({
   },
   onResetInput: handleResetInput,
   onRestartApp: requestAppRestart,
+  onAdbConnect: () => adbApi?.connect(),
   syncSliderVisual,
   showToast,
   haptic
 });
 const { prefs } = settingsApi;
+
+adbApi = initAdbControl({
+  apiPost,
+  showToast,
+  haptic,
+  onStateChange: (adb) => settingsApi?.setAdbState?.(adb)
+});
 
 displayApi = initDisplayControls({
   sendReliable,

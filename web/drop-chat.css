@@ -17,6 +17,7 @@
 
   body.is-chat-only .bottom-nav,
   body.is-chat-only #settingsBtn,
+  body.is-chat-only #adbStatusBtn,
   body.is-chat-only .pc-only-action,
   body.is-chat-only #dropBackRemoteBtn,
   body.is-chat-only #dropSendClipboardBtn {

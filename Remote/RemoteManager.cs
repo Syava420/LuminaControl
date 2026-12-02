@@ -27,6 +27,7 @@ public sealed class RemoteManager : IDisposable
     public DisplayGammaController DisplayGamma { get; }
     public RgbController Rgb { get; }
     public DropController Drop { get; }
+    public AdbWifiController Adb { get; }
     public RemoteServer Server { get; }
     public PhoneFinderController Finder { get; }
     public ClipboardSyncController ClipboardSync { get; }
@@ -45,12 +46,14 @@ public sealed class RemoteManager : IDisposable
         DisplayGamma = new DisplayGammaController();
         Rgb = new RgbController();
         Drop = new DropController();
+        Adb = new AdbWifiController(Config);
         Server = new RemoteServer(
             Audio,
             Power,
             DisplayGamma,
             Rgb,
             Drop,
+            Adb,
             GetMonitorSnapshots,
             GetLinkedSnapshot,
             HandleRemoteBrightness,
@@ -180,6 +183,7 @@ public sealed class RemoteManager : IDisposable
     private void OnNetworkAddressChanged(object? sender, EventArgs e)
     {
         ScheduleRecoveryRefresh(800);
+        Adb.ScheduleAutoConnect("network_changed");
     }
 
     private void OnDisplaysTurningOff()
@@ -198,6 +202,7 @@ public sealed class RemoteManager : IDisposable
             Interlocked.Exchange(ref _topologyMismatchRetries, 0);
             ScheduleRecoveryRefresh(1200);
             ScheduleTopologyRefresh(1800, overwriteExisting: true);
+            Adb.ScheduleAutoConnect("system_resume");
         }
     }
 
@@ -290,6 +295,7 @@ public sealed class RemoteManager : IDisposable
         _discovery.Dispose();
         ClipboardSync.Dispose();
         Finder.Dispose();
+        Adb.Dispose();
         Server.Dispose();
         Rgb.Dispose();
         Power.Dispose();

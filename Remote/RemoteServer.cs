@@ -31,7 +31,8 @@ public sealed record RemoteStateDto(
     DropStateDto Drop,
     bool ChatOnly = false,
     string DeviceId = "",
-    string DeviceName = ""
+    string DeviceName = "",
+    AdbWifiStateDto? Adb = null
 );
 
 internal enum RemoteAuthScope
@@ -57,6 +58,7 @@ public sealed partial class RemoteServer : IDisposable
             ["/touchpad.js"] = ("web.touchpad.js", "application/javascript; charset=utf-8"),
             ["/keyboard.js"] = ("web.keyboard.js", "application/javascript; charset=utf-8"),
             ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
+            ["/adb.js"] = ("web.adb.js", "application/javascript; charset=utf-8"),
             ["/finder-settings.js"] = ("web.finder-settings.js", "application/javascript; charset=utf-8"),
             ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8"),
             ["/display.js"] = ("web.display.js", "application/javascript; charset=utf-8"),
@@ -92,6 +94,7 @@ public sealed partial class RemoteServer : IDisposable
     private readonly DisplayGammaController _gamma;
     private readonly RgbController _rgb;
     private readonly DropController _drop;
+    private readonly AdbWifiController _adb;
     private readonly Func<IReadOnlyList<MonitorStateDto>> _getMonitors;
     private readonly Func<bool> _getLinked;
     private readonly Action<string, int> _setBrightness;
@@ -124,6 +127,7 @@ public sealed partial class RemoteServer : IDisposable
         DisplayGammaController gamma,
         RgbController rgb,
         DropController drop,
+        AdbWifiController adb,
         Func<IReadOnlyList<MonitorStateDto>> getMonitors,
         Func<bool> getLinked,
         Action<string, int> setBrightness,
@@ -134,6 +138,7 @@ public sealed partial class RemoteServer : IDisposable
         _gamma = gamma;
         _rgb = rgb;
         _drop = drop;
+        _adb = adb;
         _getMonitors = getMonitors;
         _getLinked = getLinked;
         _setBrightness = setBrightness;
@@ -144,6 +149,7 @@ public sealed partial class RemoteServer : IDisposable
         _rgb.StateChanged += state => BroadcastEvent("rgb", state);
         _drop.DropChanged += state => BroadcastEvent("drop", state);
         _drop.ProgressChanged += progress => BroadcastEvent("drop_progress", progress);
+        _adb.StateChanged += state => BroadcastEvent("adb", state);
         WendyBridge.StateChanged += () => BroadcastEvent("wendy_update", new { ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }); // WendyDrop bridge
         _textFocusMonitor = new TextFocusMonitor(
             () => !_clients.IsEmpty,
@@ -463,7 +469,17 @@ public sealed partial class RemoteServer : IDisposable
         if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
             string.Equals(req.Path, "/api/state", StringComparison.Ordinal))
         {
+            if (scope == RemoteAuthScope.Full)
+                _adb.NotifyClientIp(remoteIp, triggerAutoConnect: false);
             await HttpHelper.WriteJsonAsync(stream, 200, "OK", BuildState(scope), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(req.Path, "/api/adb/status", StringComparison.Ordinal))
+        {
+            var adb = await _adb.RefreshStatusAsync(ct).ConfigureAwait(false);
+            await HttpHelper.WriteJsonAsync(stream, 200, "OK", adb, ct).ConfigureAwait(false);
             return;
         }
 
@@ -517,14 +533,14 @@ public sealed partial class RemoteServer : IDisposable
             if (await TryHandleWendyPostAsync(stream, req.Path, doc.RootElement, ct).ConfigureAwait(false)) // WendyDrop bridge
                 return;
 
-            if (await TryHandlePostRouteAsync(stream, req.Path, doc.RootElement, ct).ConfigureAwait(false))
+            if (await TryHandlePostRouteAsync(stream, req.Path, doc.RootElement, remoteIp, ct).ConfigureAwait(false))
                 return;
         }
 
         await HttpHelper.WriteResponseAsync(stream, 404, "Not Found", "application/json; charset=utf-8", "{\"error\":\"not_found\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
     }
 
-    private async Task<bool> TryHandlePostRouteAsync(NetworkStream stream, string path, JsonElement root, CancellationToken ct)
+    private async Task<bool> TryHandlePostRouteAsync(NetworkStream stream, string path, JsonElement root, string remoteIp, CancellationToken ct)
     {
         switch (path)
         {
@@ -717,7 +733,7 @@ public sealed partial class RemoteServer : IDisposable
                     return true;
                 if (await TryHandleExtensionPostAsync(stream, path, root, ct).ConfigureAwait(false))
                     return true;
-                if (await TryHandleSystemPostAsync(stream, path, root, ct).ConfigureAwait(false))
+                if (await TryHandleSystemPostAsync(stream, path, root, remoteIp, ct).ConfigureAwait(false))
                     return true;
                 if (await TryHandleDropPostAsync(stream, path, root, ct).ConfigureAwait(false))
                     return true;
@@ -750,6 +766,12 @@ public sealed partial class RemoteServer : IDisposable
         var client = new WsClient(ws, tcp, isChatOnly);
         _clients[clientId] = client;
         StatusChanged?.Invoke();
+
+        if (!isChatOnly)
+        {
+            string? wsIp = (tcp.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString();
+            _adb.NotifyClientIp(wsIp, triggerAutoConnect: true);
+        }
 
         try
         {
@@ -1131,7 +1153,8 @@ public sealed partial class RemoteServer : IDisposable
             _drop.GetState(),
             ChatOnly: false,
             DeviceId: _deviceId,
-            DeviceName: _deviceName
+            DeviceName: _deviceName,
+            Adb: _adb.CurrentState
         );
     }
 

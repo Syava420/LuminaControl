@@ -37,6 +37,10 @@
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
         </svg>
       </button>
+      <button id="adbStatusBtn" type="button" class="status-pill adb-pill" data-state="disconnected" aria-label="ADB по Wi‑Fi: не подключено, нажать для подключения">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="adbStatusLabel">ADB</span>
+      </button>
       <button id="statusBtn" type="button" class="status-pill" data-state="connecting" aria-label="Статус подключения, нажать для переподключения">
         <span class="status-dot" aria-hidden="true"></span>
         <span id="statusLabel">Связь...</span>
@@ -752,6 +756,18 @@
           </div>
         </div>
 
+        <div class="setting-block install-card">
+          <div class="monitor-meta">
+            <span class="setting-label">Wi‑Fi ADB</span>
+            <span id="adbSettingsBadge" class="axiom-status" data-state="warn">Не подключено</span>
+          </div>
+          <p id="adbSettingsNote" class="muted-note">Автоподключение к телефону по локальной сети (порты 30000–45000).</p>
+          <div class="axiom-edit-actions">
+            <button id="adbConnectBtn" type="button" class="btn btn-accent btn-compact">Подключить ADB</button>
+            <button id="adbOpenDevBtn" type="button" class="btn btn-surface btn-compact" hidden>Отладка</button>
+          </div>
+        </div>
+
         <div class="setting-row">
           <span class="setting-label">Инверсный скролл (как на телефоне)</span>
           <label class="switch">
@@ -823,7 +839,6 @@
             <button id="finderCopyUrlBtn" type="button" class="btn btn-surface">Ссылка</button>
             <button id="finderTestRingBtn" type="button" class="btn btn-accent">Тест сирены</button>
             <button id="finderStopRingBtn" type="button" class="btn btn-accent" hidden>Стоп сирены</button>
-            <button id="finderWifiAdbBtn" type="button" class="btn btn-surface" hidden>Wi‑Fi ADB</button>
           </div>
         </div>
 

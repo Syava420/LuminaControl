@@ -9,10 +9,22 @@ namespace LuminaControl.Remote;
 
 public sealed partial class RemoteServer
 {
-    private async Task<bool> TryHandleSystemPostAsync(NetworkStream stream, string path, JsonElement root, CancellationToken ct)
+    private async Task<bool> TryHandleSystemPostAsync(NetworkStream stream, string path, JsonElement root, string remoteIp, CancellationToken ct)
     {
         switch (path)
         {
+            case "/api/adb/connect":
+            {
+                string requestedIp = GetString(root, "ip");
+                string? targetIp = string.IsNullOrWhiteSpace(requestedIp) ? remoteIp : requestedIp;
+                var state = await _adb.ConnectAsync(targetIp, ct).ConfigureAwait(false);
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new
+                {
+                    ok = state.Connected,
+                    state
+                }, ct).ConfigureAwait(false);
+                return true;
+            }
             case "/api/system/reset-input":
             {
                 foreach (var kv in _clients)

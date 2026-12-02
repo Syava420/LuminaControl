@@ -198,6 +198,52 @@
     background: var(--danger);
   }
 
+  .adb-pill {
+    padding: 5px 10px;
+  }
+
+  .adb-pill::after {
+    content: "";
+    position: absolute;
+    inset: -5px -2px;
+  }
+
+  .adb-pill[data-state="connected"] {
+    border-color: rgba(34, 197, 94, 0.42);
+    background: rgba(34, 197, 94, 0.1);
+    color: #dcfce7;
+  }
+
+  .adb-pill[data-state="connecting"] {
+    border-color: rgba(245, 158, 11, 0.42);
+    color: #fef3c7;
+  }
+
+  .adb-pill[data-state="connecting"] .status-dot {
+    animation: adb-dot-pulse 1s ease-in-out infinite;
+  }
+
+  .adb-pill[data-state="disconnected"] .status-dot {
+    background: #6b7280;
+  }
+
+  @keyframes adb-dot-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .adb-pill[data-state="connecting"] .status-dot {
+      animation: none;
+    }
+  }
+
+  @media (max-width: 360px) {
+    .app-header {
+      flex-wrap: wrap;
+    }
+  }
+
   .app-main {
     max-inline-size: 560px;
     margin-inline: auto;

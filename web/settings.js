@@ -69,6 +69,7 @@ export function initSettings({
   onAxiomPrefsChange,
   onResetInput,
   onRestartApp,
+  onAdbConnect,
   syncSliderVisual,
   showToast,
   haptic
@@ -76,6 +77,7 @@ export function initSettings({
   const prefs = loadPrefs();
   let wakeLockSentinel = null;
   let currentElevated = false;
+  let currentAdb = null;
 
   const settingsBtn = document.getElementById('settingsBtn');
   const settingsDialog = document.getElementById('settingsDialog');
@@ -84,6 +86,10 @@ export function initSettings({
   const elevationBadge = document.getElementById('elevationStatusBadge');
   const resetInputBtn = document.getElementById('resetInputBtn');
   const restartSystemBtn = document.getElementById('restartSystemBtn');
+  const adbSettingsBadge = document.getElementById('adbSettingsBadge');
+  const adbSettingsNote = document.getElementById('adbSettingsNote');
+  const adbConnectBtn = document.getElementById('adbConnectBtn');
+  const adbOpenDevBtn = document.getElementById('adbOpenDevBtn');
   const sensitivityRange = document.getElementById('sensitivityRange');
   const sensitivityValue = document.getElementById('sensitivityValue');
   const warmthRange = document.getElementById('warmthRange');
@@ -234,6 +240,46 @@ export function initSettings({
     if (restartSystemBtn) {
       restartSystemBtn.textContent = currentElevated ? 'Перезапустить' : 'От админа';
     }
+
+    renderAdbUi();
+  }
+
+  function renderAdbUi() {
+    if (adbOpenDevBtn) {
+      adbOpenDevBtn.hidden = !window.LuminaFinder?.openWifiAdbSettings;
+    }
+
+    const adb = currentAdb;
+    const isScanning = Boolean(adb?.scanning);
+    const isConnected = Boolean(adb?.connected);
+    const isAvailable = adb?.available !== false;
+
+    if (adbSettingsBadge) {
+      adbSettingsBadge.dataset.state = isScanning
+        ? 'busy'
+        : (isConnected ? 'ready' : 'warn');
+      adbSettingsBadge.textContent = isScanning
+        ? 'Поиск...'
+        : (isConnected ? 'Подключено' : (isAvailable ? 'Отключено' : 'Нет adb.exe'));
+    }
+
+    if (adbSettingsNote) {
+      if (isConnected && adb?.deviceEndpoint) {
+        adbSettingsNote.textContent = `Подключено к ${adb.deviceEndpoint}`;
+      } else if (adb?.lastMessage) {
+        adbSettingsNote.textContent = adb.lastMessage;
+      } else {
+        const ipLabel = adb?.targetIp || '192.168.0.101';
+        adbSettingsNote.textContent = `Автоподключение к ${ipLabel} (порты 30000–45000).`;
+      }
+    }
+
+    if (adbConnectBtn) {
+      adbConnectBtn.disabled = isScanning;
+      adbConnectBtn.textContent = isScanning
+        ? 'Поиск порта...'
+        : (isConnected ? 'Проверить ADB' : 'Подключить ADB');
+    }
   }
 
   settingsBtn.addEventListener('click', () => {
@@ -328,6 +374,16 @@ export function initSettings({
     onRestartApp?.(!currentElevated);
   });
 
+  adbConnectBtn?.addEventListener('click', () => {
+    haptic();
+    onAdbConnect?.();
+  });
+
+  adbOpenDevBtn?.addEventListener('click', () => {
+    haptic();
+    window.LuminaFinder?.openWifiAdbSettings?.();
+  });
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && prefs.keepAwake) {
       applyWakeLock();
@@ -346,6 +402,10 @@ export function initSettings({
     setElevation: (isElevated) => {
       currentElevated = Boolean(isElevated);
       renderSettingsUi();
+    },
+    setAdbState: (adb) => {
+      currentAdb = adb ? { ...adb } : null;
+      renderAdbUi();
     },
     updateAxiomPrefs: (partial) => {
       if (!partial) return;

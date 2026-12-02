@@ -32,10 +32,16 @@ public sealed class RemoteConfig
     public string FinderAccessCode { get; set; } = string.Empty;
     public string FinderUrl { get; set; } = string.Empty;
     public bool ClipboardSyncEnabled { get; set; } = true;
+    public string AdbPath { get; set; } = RemoteSettings.DefaultAdbPath;
+    public string AdbTargetIp { get; set; } = RemoteSettings.DefaultAdbTargetIp;
+    public bool AdbAutoConnectEnabled { get; set; } = true;
 }
 
 public static class RemoteSettings
 {
+    public const string DefaultAdbPath = @"C:\Android\Sdk\platform-tools\adb.exe";
+    public const string DefaultAdbTargetIp = "192.168.0.101";
+
     private static readonly object FileLock = new();
 
     public static readonly string ConfigDir = Path.Combine(
@@ -109,6 +115,18 @@ public static class RemoteSettings
             if (string.IsNullOrWhiteSpace(config.DeviceName))
             {
                 config.DeviceName = "Домашний ПК";
+                dirty = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(config.AdbPath))
+            {
+                config.AdbPath = DefaultAdbPath;
+                dirty = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(config.AdbTargetIp))
+            {
+                config.AdbTargetIp = DefaultAdbTargetIp;
                 dirty = true;
             }
 
