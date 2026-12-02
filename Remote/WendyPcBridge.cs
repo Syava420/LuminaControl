@@ -54,6 +54,8 @@ public sealed class WendyPcBridge : IDisposable
     private readonly string _downloadsDir;
     private readonly string _nickFile;
     private readonly string _pinFile;
+    private readonly string _soundFile;
+    private volatile bool _soundEnabled = true;
     private readonly object _sync = new();
     private readonly ConcurrentDictionary<string, WendyPeerDto> _peers = new();
     private readonly List<WendyMsg> _messages = new();
@@ -90,6 +92,7 @@ public sealed class WendyPcBridge : IDisposable
     public event Action<string, string>? IncomingNotification;
 
     public bool IsRoomActive => !string.IsNullOrEmpty(_targetIp) && _status is "connecting" or "connected" or "reconnecting";
+    public bool SoundEnabled => _soundEnabled;
 
     public WendyPcBridge()
     {
@@ -98,10 +101,18 @@ public sealed class WendyPcBridge : IDisposable
         _storageDir = appData;
         _nickFile = Path.Combine(appData, "nick.txt");
         _pinFile = Path.Combine(appData, "pin.txt");
+        _soundFile = Path.Combine(appData, "sound.txt");
 
-        string userDownloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "LuminaDrop");
+        if (File.Exists(_soundFile))
+        {
+            string s = File.ReadAllText(_soundFile, Encoding.UTF8).Trim();
+            _soundEnabled = !string.Equals(s, "0", StringComparison.Ordinal) && !string.Equals(s, "false", StringComparison.OrdinalIgnoreCase);
+        }
+
+        string userDownloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "WendyDrop");
         Directory.CreateDirectory(userDownloads);
         _downloadsDir = userDownloads;
+        CleanupTempLeftovers();
 
         _nickname = File.Exists(_nickFile) ? File.ReadAllText(_nickFile, Encoding.UTF8).Trim() : "";
         if (string.IsNullOrWhiteSpace(_nickname)) _nickname = Environment.MachineName;
@@ -250,6 +261,7 @@ public sealed class WendyPcBridge : IDisposable
             status = _status,
             error = _error,
             localName = _nickname,
+            soundEnabled = _soundEnabled,
             onlineCount = _onlineCount,
             targetName = _targetName,
             targetIp = _targetIp,
@@ -258,6 +270,30 @@ public sealed class WendyPcBridge : IDisposable
             peers = peerList,
             messages = msgCopy
         };
+    }
+
+    public void SetNotificationSound(bool enabled)
+    {
+        _soundEnabled = enabled;
+        try { File.WriteAllText(_soundFile, enabled ? "1" : "0", Encoding.UTF8); } catch { }
+        NotifyChanged();
+    }
+
+    private static void CleanupTempLeftovers()
+    {
+        try
+        {
+            foreach (string sub in new[] { "lumina_wendy_zip", "lumina_wendy_up" })
+            {
+                string dir = Path.Combine(Path.GetTempPath(), sub);
+                if (!Directory.Exists(dir)) continue;
+                foreach (string f in Directory.EnumerateFiles(dir))
+                {
+                    try { File.Delete(f); } catch { }
+                }
+            }
+        }
+        catch { }
     }
 
     public void ConnectByTarget(string ip, int port, string pin, string name)

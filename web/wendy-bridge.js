@@ -98,6 +98,7 @@ import {
           </div>
         </div>
         <div class="wendy-room-actions">
+          <button id="wendyRoomSoundBtn" type="button" class="wendy-circle-btn" title="Уведомления и звук" aria-label="Звук уведомлений"></button>
           <button id="wendyRoomNickBtn" type="button" class="wendy-circle-btn" title="Сменить свой ник" aria-label="Сменить ник"></button>
           <button id="wendyRoomClearBtn" type="button" class="wendy-circle-btn" title="Очистить историю чата" aria-label="Очистить историю"></button>
           <button id="wendyRoomDisconnectBtn" type="button" class="btn btn-danger wendy-leave-btn">Выйти</button>
@@ -166,6 +167,7 @@ import {
   const xferSub = $('wendyXferSub');
   const xferFill = $('wendyXferFill');
   const xferCancelBtn = $('wendyXferCancelBtn');
+  const roomSoundBtn = $('wendyRoomSoundBtn');
   const roomNickBtn = $('wendyRoomNickBtn');
   const roomNickBar = $('wendyRoomNickBar');
   const roomNickInput = $('wendyRoomNickInput');
@@ -181,6 +183,7 @@ import {
   const textInput = $('wendyTextInput');
 
   roomBackBtn?.replaceChildren(createSvgIcon('back', 18));
+  roomSoundBtn?.replaceChildren(createSvgIcon('bell', 16));
   roomNickBtn?.replaceChildren(createSvgIcon('edit', 16));
   roomClearBtn?.replaceChildren(createSvgIcon('trash', 16));
   attachBtn?.replaceChildren(createSvgIcon('attach', 18));
@@ -214,6 +217,10 @@ import {
     setNick(val) {
       if (native) return native.setNickname?.(val);
       return apiJson('/api/wendy/nick', { nick: val }).then(() => adapter.refreshState());
+    },
+    setSound(enabled) {
+      if (native) return native.setNotificationSound?.(Boolean(enabled));
+      return apiJson('/api/wendy/sound', { enabled: Boolean(enabled) }).then(() => adapter.refreshState());
     },
     startDiscovery() {
       if (native) native.startDiscovery?.();
@@ -421,6 +428,13 @@ import {
   }
 
   function renderRoom(state) {
+    const soundOn = state.soundEnabled !== false;
+    if (roomSoundBtn) {
+      roomSoundBtn.replaceChildren(createSvgIcon(soundOn ? 'bell' : 'bell-off', 16));
+      roomSoundBtn.title = soundOn ? 'Уведомления: со звуком (нажмите, чтобы выключить)' : 'Уведомления: без звука (нажмите, чтобы включить)';
+      roomSoundBtn.setAttribute('aria-pressed', String(soundOn));
+      roomSoundBtn.classList.toggle('is-accent', soundOn);
+    }
     if (roomTitle) roomTitle.textContent = state.targetName || 'WendyDrop';
     if (roomNickBtn) roomNickBtn.title = `Мой ник: ${state.localName || 'Я'} (нажми чтобы сменить)`;
     if (roomSub) {
@@ -686,6 +700,12 @@ import {
     if (roomNickInput) roomNickInput.value = st?.localName || '';
     if (roomNickBar) roomNickBar.hidden = !roomNickBar.hidden;
     roomNickInput?.focus();
+  });
+  roomSoundBtn?.addEventListener('click', () => {
+    triggerHaptic(8);
+    const st = adapter.getState();
+    const next = st?.soundEnabled === false;
+    adapter.setSound(next);
   });
   roomNickSave?.addEventListener('click', () => { saveNickValue(roomNickInput?.value); if (roomNickBar) roomNickBar.hidden = true; });
   roomNickCancel?.addEventListener('click', () => { if (roomNickBar) roomNickBar.hidden = true; });

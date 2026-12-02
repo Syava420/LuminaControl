@@ -107,6 +107,8 @@ public static class Program
             {
                 try
                 {
+                    if (!_remoteManager.Server.WendyBridge.SoundEnabled)
+                        return;
                     Application.Current?.Dispatcher?.BeginInvoke(() =>
                     {
                         _notifyIcon?.ShowBalloonTip(

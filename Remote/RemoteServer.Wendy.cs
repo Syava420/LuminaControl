@@ -181,6 +181,11 @@ public sealed partial class RemoteServer
                 await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true }, ct).ConfigureAwait(false);
                 return true;
 
+            case "/api/wendy/sound":
+                WendyBridge.SetNotificationSound(GetBool(root, "enabled"));
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true, soundEnabled = WendyBridge.SoundEnabled }, ct).ConfigureAwait(false);
+                return true;
+
             case "/api/wendy/clear":
                 WendyBridge.ClearHistory();
                 await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true }, ct).ConfigureAwait(false);
