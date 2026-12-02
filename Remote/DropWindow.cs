@@ -205,6 +205,7 @@ public sealed class DropWindow : Window
 
             var env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
             await _webView.EnsureCoreWebView2Async(env);
+            _webView.AllowExternalDrop = false;
 
             var core = _webView.CoreWebView2;
             core.Settings.AreDevToolsEnabled = false;
