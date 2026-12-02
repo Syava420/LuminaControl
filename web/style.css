@@ -19,6 +19,10 @@
     font: inherit;
     color: inherit;
   }
+
+  button, a, summary, input, select, textarea, label, [role="button"] {
+    -webkit-tap-highlight-color: transparent;
+  }
 }
 
 :root {

@@ -63,16 +63,48 @@ export function initFinderSettings({ showToast, haptic }) {
     showToast?.('Код доступа сохранён');
   });
 
+  async function copyTextReliable(text) {
+    if (window.LuminaNative?.setClipboardText) {
+      try {
+        window.LuminaNative.setClipboardText(text);
+        return true;
+      } catch {}
+    }
+
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {}
+    }
+
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.pointerEvents = 'none';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
   copyUrlBtn?.addEventListener('click', async () => {
     haptic?.();
     const st = readState();
-    if (!st.finderUrl) return;
-    try {
-      await navigator.clipboard.writeText(st.finderUrl);
-      showToast?.('Ссылка пульта скопирована');
-    } catch {
-      showToast?.(st.finderUrl);
+    if (!st.finderUrl) {
+      showToast?.('Ссылка ещё не готова');
+      return;
     }
+    const copied = await copyTextReliable(st.finderUrl);
+    showToast?.(copied ? 'Ссылка пульта скопирована' : 'Не удалось скопировать ссылку');
   });
 
   permsBtn?.addEventListener('click', () => {
