@@ -13,7 +13,13 @@ public sealed class PhoneFinderStatus
     public string DeviceName { get; init; } = "Телефон";
     public bool Online { get; init; }
     public bool Ringing { get; init; }
+    public bool AudioRecording { get; init; }
+    public int AudioDurationSec { get; init; }
     public bool AudioStreaming { get; init; }
+    public int AudioStreamChunks { get; init; }
+    public bool CameraBusy { get; init; }
+    public bool AutoCaptureEnabled { get; init; }
+    public bool OverlayPermitted { get; init; } = true;
     public int BatteryPct { get; init; } = -1;
     public int ArchivedFilesCount { get; init; }
     public bool HasLocation { get; init; }
@@ -157,7 +163,13 @@ public sealed class PhoneFinderController : IDisposable
             string devName = "Телефон";
             bool online = false;
             bool ringing = false;
+            bool audioRecording = false;
+            int audioDur = 0;
             bool audioStreaming = false;
+            int audioChunks = 0;
+            bool cameraBusy = false;
+            bool autoCap = false;
+            bool overlayPerm = true;
             int batt = -1;
             long updated = 0;
             string lastErr = "";
@@ -172,7 +184,13 @@ public sealed class PhoneFinderController : IDisposable
             {
                 if (stEl.TryGetProperty("deviceName", out var dn)) devName = dn.GetString() ?? devName;
                 if (stEl.TryGetProperty("ringing", out var r) && r.ValueKind is JsonValueKind.True or JsonValueKind.False) ringing = r.GetBoolean();
+                if (stEl.TryGetProperty("audioRecording", out var ar) && ar.ValueKind is JsonValueKind.True or JsonValueKind.False) audioRecording = ar.GetBoolean();
+                if (stEl.TryGetProperty("audioDurationSec", out var ad) && ad.TryGetInt32(out int adv)) audioDur = adv;
                 if (stEl.TryGetProperty("audioStreaming", out var ast) && ast.ValueKind is JsonValueKind.True or JsonValueKind.False) audioStreaming = ast.GetBoolean();
+                if (stEl.TryGetProperty("audioStreamChunks", out var ac) && ac.TryGetInt32(out int acv)) audioChunks = acv;
+                if (stEl.TryGetProperty("cameraBusy", out var cb) && cb.ValueKind is JsonValueKind.True or JsonValueKind.False) cameraBusy = cb.GetBoolean();
+                if (stEl.TryGetProperty("autoCaptureEnabled", out var acp) && acp.ValueKind is JsonValueKind.True or JsonValueKind.False) autoCap = acp.GetBoolean();
+                if (stEl.TryGetProperty("overlayPermitted", out var ov) && ov.ValueKind is JsonValueKind.True or JsonValueKind.False) overlayPerm = ov.GetBoolean();
                 if (stEl.TryGetProperty("batteryPct", out var b) && b.TryGetInt32(out int bv)) batt = bv;
                 if (stEl.TryGetProperty("updatedAtMs", out var u) && u.TryGetInt64(out long uv)) updated = Math.Max(updated, uv);
                 if (stEl.TryGetProperty("lastError", out var le)) lastErr = le.GetString() ?? "";
@@ -228,7 +246,13 @@ public sealed class PhoneFinderController : IDisposable
                 DeviceName = devName,
                 Online = online,
                 Ringing = ringing,
+                AudioRecording = audioRecording,
+                AudioDurationSec = audioDur,
                 AudioStreaming = audioStreaming,
+                AudioStreamChunks = audioChunks,
+                CameraBusy = cameraBusy,
+                AutoCaptureEnabled = autoCap,
+                OverlayPermitted = overlayPerm,
                 BatteryPct = batt,
                 ArchivedFilesCount = archiveCount,
                 HasLocation = hasLoc,

@@ -40,7 +40,16 @@ const phoneReplyMeta = el('phoneReplyMeta');
 const phoneReplyText = el('phoneReplyText');
 const clearReplyBtn = el('clearReplyBtn');
 const audioDurationSelect = el('audioDurationSelect');
+const audioBtn = el('audioBtn');
 const audioStreamBtn = el('audioStreamBtn');
+const autoCaptureBtn = el('autoCaptureBtn');
+const autoCaptureTitle = el('autoCaptureTitle');
+const stopAllBtn = el('stopAllBtn');
+const opAudioPill = el('opAudioPill');
+const opCameraPill = el('opCameraPill');
+const opAutoPill = el('opAutoPill');
+const opLockPill = el('opLockPill');
+const permWarnNote = el('permWarnNote');
 const evidenceFeed = el('evidenceFeed');
 const clearArchiveBtn = el('clearArchiveBtn');
 
@@ -48,7 +57,9 @@ let activeRoomRef = null;
 let currentRoomKey = '';
 let currentCode = '';
 let lastCoordsStr = '';
+let isAudioRecording = false;
 let isAudioStreaming = false;
+let isAutoCaptureEnabled = false;
 const drainedCloudKeys = new Set();
 
 async function computeRoomKey(accessCode) {
@@ -347,18 +358,82 @@ function renderSnapshot(data) {
   deviceTitle.textContent = devName;
 
   const ringing = Boolean(status.ringing);
+  isAudioRecording = Boolean(status.audioRecording);
   isAudioStreaming = Boolean(status.audioStreaming);
+  isAutoCaptureEnabled = Boolean(status.autoCaptureEnabled);
+  const camBusy = Boolean(status.cameraBusy);
+  const lockMsgActive = Boolean(status.lockMessageActive ?? data?.lockMessage?.active);
+
   if (statusGlyph) {
     statusGlyph.className = ringing ? 'locator-glyph is-ringing' : (info.online ? 'locator-glyph is-online' : 'locator-glyph');
   }
-  ringBadge.textContent = ringing
-    ? 'Сирена и вспышка активны'
-    : (isAudioStreaming ? 'Идёт потоковая запись звука' : (info.online ? 'В сети · готов к поиску' : 'Ожидание отклика устройства'));
+  const activeParts = [];
+  if (ringing) activeParts.push('Сирена');
+  if (isAudioRecording) activeParts.push(`Запись ${status.audioDurationSec || 30}с`);
+  if (isAudioStreaming) activeParts.push(`Поток #${status.audioStreamChunks || 0}`);
+  if (camBusy) activeParts.push('Камера');
+  ringBadge.textContent = activeParts.length
+    ? `Активно: ${activeParts.join(' · ')}`
+    : (info.online ? 'В сети · готов к поиску' : 'Ожидание отклика устройства');
+
   ringStartBtn.classList.toggle('is-active', ringing);
   ringStopBtn.className = ringing ? 'btn btn-ok btn-lg' : 'btn btn-surface btn-lg';
+
+  if (audioBtn) {
+    audioBtn.textContent = isAudioRecording ? 'Стоп запись' : 'Записать звук';
+    audioBtn.className = isAudioRecording ? 'btn btn-danger' : 'btn btn-surface';
+    audioBtn.disabled = isAudioStreaming;
+  }
   if (audioStreamBtn) {
-    audioStreamBtn.textContent = isAudioStreaming ? 'Стоп поток' : 'Поток 15с';
+    const chunkLabel = status.audioStreamChunks ? ` (#${status.audioStreamChunks})` : '';
+    audioStreamBtn.textContent = isAudioStreaming ? `Стоп поток${chunkLabel}` : 'Поток 15с';
     audioStreamBtn.className = isAudioStreaming ? 'btn btn-danger' : 'btn btn-surface';
+    audioStreamBtn.disabled = isAudioRecording;
+  }
+  if (autoCaptureBtn && autoCaptureTitle) {
+    autoCaptureBtn.setAttribute('aria-pressed', isAutoCaptureEnabled ? 'true' : 'false');
+    autoCaptureBtn.className = isAutoCaptureEnabled
+      ? 'btn btn-tile-primary auto-capture-toggle'
+      : 'btn btn-surface auto-capture-toggle';
+    autoCaptureTitle.textContent = isAutoCaptureEnabled
+      ? 'Авто-фото по кнопкам: ВКЛ'
+      : 'Авто-фото по кнопкам: ВЫКЛ';
+  }
+  if (stopAllBtn) {
+    const anyActive = ringing || isAudioRecording || isAudioStreaming || isAutoCaptureEnabled || lockMsgActive;
+    stopAllBtn.disabled = !anyActive;
+  }
+
+  if (opAudioPill) {
+    if (isAudioStreaming) {
+      opAudioPill.textContent = `Поток аудио · #${status.audioStreamChunks || 0}`;
+      opAudioPill.dataset.state = 'active';
+    } else if (isAudioRecording) {
+      opAudioPill.textContent = `Запись звука · ${status.audioDurationSec || 30}с`;
+      opAudioPill.dataset.state = 'active';
+    } else {
+      opAudioPill.textContent = 'Аудио: выкл';
+      opAudioPill.dataset.state = 'idle';
+    }
+  }
+  if (opCameraPill) {
+    opCameraPill.textContent = camBusy ? 'Камера: снимает' : 'Камера: готова';
+    opCameraPill.dataset.state = camBusy ? 'active' : 'idle';
+  }
+  if (opAutoPill) {
+    opAutoPill.textContent = isAutoCaptureEnabled ? 'Авто-фото: ВКЛ' : 'Авто-фото: выкл';
+    opAutoPill.dataset.state = isAutoCaptureEnabled ? 'warn' : 'idle';
+  }
+  if (opLockPill) {
+    opLockPill.textContent = lockMsgActive ? 'Экран: показан' : 'Экран: скрыт';
+    opLockPill.dataset.state = lockMsgActive ? 'ok' : 'idle';
+  }
+  if (permWarnNote) {
+    const missingOverlay = status.overlayPermitted === false;
+    permWarnNote.hidden = !missingOverlay;
+    if (missingOverlay) {
+      permWarnNote.textContent = 'На телефоне не выдано «Поверх других окон» — откройте LuminaMobile → Настройки → Разрешить поверх окон.';
+    }
   }
 
   const batt = status.batteryPct ?? loc?.batteryPct ?? -1;
@@ -507,12 +582,23 @@ el('burstDualBtn')?.addEventListener('click', (e) => sendCommand('burst_dual', {
 el('photoBackBtn').addEventListener('click', (e) => sendCommand('photo_back', {}, e.currentTarget));
 el('photoFrontBtn').addEventListener('click', (e) => sendCommand('photo_front', {}, e.currentTarget));
 el('audioBtn').addEventListener('click', (e) => {
+  if (isAudioRecording) {
+    sendCommand('audio_stop', {}, e.currentTarget);
+    return;
+  }
   const sec = Number(audioDurationSelect?.value) || 30;
   sendCommand('audio', { durationSec: sec }, e.currentTarget);
 });
 audioStreamBtn?.addEventListener('click', (e) => {
   const cmd = isAudioStreaming ? 'audio_stream_stop' : 'audio_stream_start';
   sendCommand(cmd, { durationSec: 15 }, e.currentTarget);
+});
+autoCaptureBtn?.addEventListener('click', (e) => {
+  const cmd = isAutoCaptureEnabled ? 'auto_capture_off' : 'auto_capture_on';
+  sendCommand(cmd, {}, e.currentTarget);
+});
+stopAllBtn?.addEventListener('click', (e) => {
+  sendCommand('stop_all', {}, e.currentTarget);
 });
 clearArchiveBtn?.addEventListener('click', async () => {
   if (!currentRoomKey) return;

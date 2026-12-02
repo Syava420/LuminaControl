@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#121214">
   <title>Lumina Локатор — Поиск устройства</title>
-  <link rel="stylesheet" href="style.css?v=20261202d">
+  <link rel="stylesheet" href="style.css?v=20261202e">
 </head>
 <body>
   <main class="shell">
@@ -75,13 +75,23 @@
               <span id="updatedPill" class="pill" title="Последний отклик">—</span>
             </div>
           </div>
+          <div id="liveOpsRow" class="live-ops-row" aria-live="polite">
+            <span id="opAudioPill" class="op-pill">Аудио: выкл</span>
+            <span id="opCameraPill" class="op-pill">Камера: готова</span>
+            <span id="opAutoPill" class="op-pill">Авто-фото: выкл</span>
+            <span id="opLockPill" class="op-pill">Экран: скрыт</span>
+          </div>
+          <p id="permWarnNote" class="warn-note" hidden></p>
           <p id="statusErr" class="err-note" hidden></p>
         </article>
 
         <article class="card actions-card">
           <div class="card-head">
             <h2>Управление</h2>
-            <span id="cmdToast" class="toast-inline" role="status" aria-live="polite">Готово</span>
+            <div class="card-head-right">
+              <span id="cmdToast" class="toast-inline" role="status" aria-live="polite">Готово</span>
+              <button id="stopAllBtn" type="button" class="btn btn-danger btn-sm">Остановить всё</button>
+            </div>
           </div>
 
           <div class="siren-row">
@@ -149,6 +159,11 @@
             <button id="audioBtn" type="button" class="btn btn-surface">Записать звук</button>
             <button id="audioStreamBtn" type="button" class="btn btn-surface">Поток 15с</button>
           </div>
+
+          <button id="autoCaptureBtn" type="button" class="btn btn-surface auto-capture-toggle" aria-pressed="false">
+            <span id="autoCaptureTitle" class="tile-title">Авто-фото по кнопкам: ВЫКЛ</span>
+            <span class="tile-sub">Снимает обе камеры при нажатии громкости, вкл/выкл экрана и ответе</span>
+          </button>
         </article>
 
         <article class="card lock-msg-card">
@@ -217,6 +232,6 @@
     </section>
   </main>
 
-  <script type="module" src="app.js?v=20261202d"></script>
+  <script type="module" src="app.js?v=20261202e"></script>
 </body>
 </html>

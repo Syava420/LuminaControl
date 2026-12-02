@@ -43,13 +43,14 @@ export function initFinderSettings({ showToast, haptic }) {
         p.camera ? 'Камера ✓' : 'Камера ✕',
         p.microphone ? 'Микрофон ✓' : 'Микрофон ✕',
         p.notifications ? 'Уведомл. ✓' : 'Уведомл. ✕',
-        p.overlay ? 'Поверх окон ✓' : 'Поверх окон ✕'
+        p.overlay ? 'Поверх окон ✓' : 'Поверх окон ✕',
+        p.fullScreenIntent ? 'Полный экран ✓' : 'Полный экран ✕'
       ];
       permsNote.textContent = flags.join(' · ');
       if (overlayBtn && window.LuminaFinder?.openOverlayPermissionSettings) {
         const needsOverlay = !p.overlay || !p.fullScreenIntent;
         overlayBtn.hidden = !needsOverlay;
-        overlayBtn.textContent = !p.overlay ? 'Поверх окон' : 'Полный экран';
+        overlayBtn.textContent = !p.overlay ? 'Разрешить поверх окон' : 'Полный экран';
       }
     }
     if (stopRingBtn) stopRingBtn.hidden = !st.ringing;
