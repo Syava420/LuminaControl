@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#121214">
   <title>Lumina Локатор — Поиск устройства</title>
-  <link rel="stylesheet" href="style.css?v=20261202e">
+  <link rel="stylesheet" href="style.css?v=20261202f">
 </head>
 <body>
   <main class="shell">
@@ -165,7 +165,11 @@
             <span class="tile-sub">Снимает обе камеры при нажатии громкости, вкл/выкл экрана и ответе</span>
           </button>
 
-          <button id="wallpaperSelfieBtn" type="button" class="btn btn-surface">Селфи на обои экрана</button>
+          <div class="wallpaper-row">
+            <button id="wallpaperSelfieBtn" type="button" class="btn btn-surface">Селфи на обои</button>
+            <button id="wallpaperUploadBtn" type="button" class="btn btn-surface">Загрузить обои</button>
+            <input id="wallpaperUploadInput" type="file" accept="image/*" hidden>
+          </div>
         </article>
 
         <article class="card lock-msg-card">
@@ -179,6 +183,7 @@
               <button id="clearReplyBtn" type="button" class="btn btn-ghost btn-sm">Очистить</button>
             </div>
             <p id="phoneReplyText" class="reply-text"></p>
+            <img id="phoneReplyImg" class="reply-img" alt="Фото из ответа телефона" hidden>
           </div>
           <div class="field-group">
             <label for="lockMsgInput" class="field-label">Сообщение на телефон</label>
@@ -188,9 +193,15 @@
             <label for="lockPhoneInput" class="field-label">Контактный номер</label>
             <input id="lockPhoneInput" type="tel" class="msg-phone-input" maxlength="40" autocomplete="tel" placeholder="+7 999 000-00-00 (необязательно)">
           </div>
+          <div id="lockPhotoPreviewWrap" class="lock-photo-preview" hidden>
+            <img id="lockPhotoPreview" alt="Выбранное фото для экрана телефона">
+            <button id="lockPhotoClearBtn" type="button" class="btn btn-ghost btn-sm">Убрать фото</button>
+          </div>
           <div class="lock-msg-actions">
             <button id="lockMsgSendBtn" type="button" class="btn btn-accent">Показать на экране</button>
+            <button id="lockPhotoBtn" type="button" class="btn btn-surface">Фото</button>
             <button id="lockMsgClearBtn" type="button" class="btn btn-surface">Убрать</button>
+            <input id="lockPhotoInput" type="file" accept="image/*" hidden>
           </div>
         </article>
       </div>
@@ -234,6 +245,6 @@
     </section>
   </main>
 
-  <script type="module" src="app.js?v=20261202e"></script>
+  <script type="module" src="app.js?v=20261202f"></script>
 </body>
 </html>

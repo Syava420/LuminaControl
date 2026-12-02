@@ -1,6 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getDatabase, ref, onValue, set, remove, off } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
 import { saveMediaItems, listMediaItems, deleteMediaItem, clearRoomMedia } from './evidence-store.js';
+import { fileToCompactDataUrl } from './image-utils.js';
 
 const DB_URL = 'https://luminacontrol-find-default-rtdb.firebaseio.com';
 const STORAGE_CODE_KEY = 'lumina_finder_access_code_v1';
@@ -38,7 +39,15 @@ const lockMsgClearBtn = el('lockMsgClearBtn');
 const phoneReplyWrap = el('phoneReplyWrap');
 const phoneReplyMeta = el('phoneReplyMeta');
 const phoneReplyText = el('phoneReplyText');
+const phoneReplyImg = el('phoneReplyImg');
 const clearReplyBtn = el('clearReplyBtn');
+const lockPhotoBtn = el('lockPhotoBtn');
+const lockPhotoInput = el('lockPhotoInput');
+const lockPhotoPreviewWrap = el('lockPhotoPreviewWrap');
+const lockPhotoPreview = el('lockPhotoPreview');
+const lockPhotoClearBtn = el('lockPhotoClearBtn');
+const wallpaperUploadBtn = el('wallpaperUploadBtn');
+const wallpaperUploadInput = el('wallpaperUploadInput');
 const audioDurationSelect = el('audioDurationSelect');
 const audioBtn = el('audioBtn');
 const audioStreamBtn = el('audioStreamBtn');
@@ -60,6 +69,7 @@ let lastCoordsStr = '';
 let isAudioRecording = false;
 let isAudioStreaming = false;
 let isAutoCaptureEnabled = false;
+let pendingLockPhotoDataUrl = '';
 const drainedCloudKeys = new Set();
 
 async function computeRoomKey(accessCode) {
@@ -248,6 +258,18 @@ async function renderEvidenceFeed() {
         ? `lumina-audio-${item.timestampMs}.m4a`
         : `lumina-${item.facing || 'cam'}-${item.timestampMs}.jpg`;
       dl.textContent = 'Скачать';
+
+      if (item.kind !== 'audio') {
+        const wallBtn = document.createElement('button');
+        wallBtn.type = 'button';
+        wallBtn.className = 'btn btn-ghost btn-sm';
+        wallBtn.textContent = 'На обои';
+        wallBtn.addEventListener('click', () => {
+          const banner = (lockMsgInput?.value || '').trim();
+          sendCommand('wallpaper_set', { dataUrl: item.dataUrl, message: banner }, wallBtn);
+        });
+        acts.append(wallBtn);
+      }
 
       const del = document.createElement('button');
       del.type = 'button';
@@ -481,12 +503,23 @@ function renderSnapshot(data) {
   }
 
   const reply = data?.reply || null;
-  const hasReply = Boolean(reply && !reply.cleared && typeof reply.text === 'string' && reply.text.trim().length > 0);
+  const replyTextStr = typeof reply?.text === 'string' ? reply.text.trim() : '';
+  const replyImgStr = typeof reply?.imageDataUrl === 'string' ? reply.imageDataUrl.trim() : '';
+  const hasReply = Boolean(reply && !reply.cleared && (replyTextStr.length > 0 || replyImgStr.length > 0));
   if (phoneReplyWrap) {
     phoneReplyWrap.hidden = !hasReply;
     if (hasReply) {
-      phoneReplyText.textContent = reply.text.trim();
+      phoneReplyText.textContent = replyTextStr || 'Фото с телефона';
       phoneReplyMeta.textContent = `Ответ с телефона · ${fmtTime(reply.timestampMs)}`;
+      if (phoneReplyImg) {
+        if (replyImgStr) {
+          phoneReplyImg.src = replyImgStr;
+          phoneReplyImg.hidden = false;
+        } else {
+          phoneReplyImg.hidden = true;
+          phoneReplyImg.removeAttribute('src');
+        }
+      }
     }
   }
 }
@@ -605,6 +638,42 @@ el('wallpaperSelfieBtn')?.addEventListener('click', (e) => {
   const message = (lockMsgInput?.value || '').trim();
   sendCommand('wallpaper_selfie', { message }, e.currentTarget);
 });
+wallpaperUploadBtn?.addEventListener('click', () => wallpaperUploadInput?.click());
+wallpaperUploadInput?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    setCmdStatus('Подготовка обоев…', 'neutral');
+    const dataUrl = await fileToCompactDataUrl(file, 1080, 0.76);
+    const message = (lockMsgInput?.value || '').trim();
+    await sendCommand('wallpaper_set', { dataUrl, message }, wallpaperUploadBtn);
+  } catch (err) {
+    setCmdStatus(err?.message || 'Ошибка файла', 'err');
+  }
+});
+
+lockPhotoBtn?.addEventListener('click', () => lockPhotoInput?.click());
+lockPhotoInput?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    pendingLockPhotoDataUrl = await fileToCompactDataUrl(file, 960, 0.72);
+    if (lockPhotoPreview && lockPhotoPreviewWrap) {
+      lockPhotoPreview.src = pendingLockPhotoDataUrl;
+      lockPhotoPreviewWrap.hidden = false;
+    }
+  } catch (err) {
+    setCmdStatus(err?.message || 'Ошибка фото', 'err');
+  }
+});
+lockPhotoClearBtn?.addEventListener('click', () => {
+  pendingLockPhotoDataUrl = '';
+  if (lockPhotoPreviewWrap) lockPhotoPreviewWrap.hidden = true;
+  if (lockPhotoPreview) lockPhotoPreview.removeAttribute('src');
+});
+
 clearArchiveBtn?.addEventListener('click', async () => {
   if (!currentRoomKey) return;
   await clearRoomMedia(currentRoomKey);
@@ -618,12 +687,16 @@ clearArchiveBtn?.addEventListener('click', async () => {
 lockMsgSendBtn?.addEventListener('click', (e) => {
   const message = (lockMsgInput?.value || '').trim();
   const phone = (lockPhoneInput?.value || '').trim();
-  if (!message) {
-    setCmdStatus('Введите текст сообщения', 'err');
+  if (!message && !pendingLockPhotoDataUrl) {
+    setCmdStatus('Введите текст или прикрепите фото', 'err');
     lockMsgInput?.focus();
     return;
   }
-  sendCommand('lock_message', { message, phone }, e.currentTarget);
+  sendCommand('lock_message', {
+    message: message || 'Сообщение от владельца',
+    phone,
+    dataUrl: pendingLockPhotoDataUrl
+  }, e.currentTarget);
 });
 
 lockMsgClearBtn?.addEventListener('click', (e) => {
