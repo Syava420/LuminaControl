@@ -11,9 +11,22 @@ namespace LuminaControl.Remote;
 
 public sealed partial class WendyPcBridge
 {
-    private List<WendyMsg> GetHostHistoryCopy()
+    private const int MaxSharedHistoryMessages = 500;
+
+    public static string NormalizeRoomKey(string? ipOrKey) =>
+        Regex.Replace((ipOrKey ?? "").Trim(), @"[^0-9.]", "_");
+
+    private List<WendyMsg> GetHostHistoryCopy(string remoteIp)
     {
-        lock (_sync) return _messages.Select(CloneMsg).ToList();
+        string peerKey = NormalizeRoomKey(remoteIp);
+        if (string.IsNullOrEmpty(peerKey)) return [];
+        lock (_sync)
+        {
+            return _messages
+                .Where(m => string.Equals(m.roomKey, peerKey, StringComparison.Ordinal))
+                .Select(CloneMsg)
+                .ToList();
+        }
     }
 
     private string? ResolveLocalFilePath(string safeName)
@@ -38,40 +51,44 @@ public sealed partial class WendyPcBridge
             _targetPort = _hostServer.Port;
             _targetPin = pin;
             _targetName = peerName;
-            _roomKey = Regex.Replace(remoteIp, @"[^0-9.]", "_");
+            _roomKey = NormalizeRoomKey(remoteIp);
             _status = "connected";
             _error = "";
             _onlineCount = 2;
             lock (_sync)
             {
-                _messages.Clear();
-                _messages.AddRange(LoadHistory(_roomKey));
                 RefreshDownloadedFlagsLocked();
             }
             NotifyChanged();
         }
     }
 
-    private void OnHostIncomingText(string id, string sender, string text, long ts)
+    private void OnHostIncomingText(string id, string sender, string text, long ts, string remoteIp)
     {
+        string key = NormalizeRoomKey(remoteIp);
+        if (string.IsNullOrEmpty(key)) key = _roomKey;
         var msg = new WendyMsg
         {
             id = id, sender = sender, type = "text", text = text,
-            mimeType = "text/plain", timestamp = ts, isMine = false, status = "done", progress = 100
+            mimeType = "text/plain", timestamp = ts, isMine = false, status = "done", progress = 100,
+            roomKey = key
         };
         bool added = UpsertAndSave(msg);
         NotifyChanged();
         if (added) IncomingNotification?.Invoke($"WendyDrop · {sender}", text);
     }
 
-    private void OnHostIncomingFile(string id, string sender, string filename, long size, string localPath)
+    private void OnHostIncomingFile(string id, string sender, string filename, long size, string localPath, string remoteIp)
     {
+        string key = NormalizeRoomKey(remoteIp);
+        if (string.IsNullOrEmpty(key)) key = _roomKey;
         var msg = new WendyMsg
         {
             id = id, sender = sender, type = "file", filename = filename, size = size,
             url = $"/files/{Uri.EscapeDataString(filename)}", mimeType = GuessMime(filename),
             timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            isMine = false, status = "done", progress = 100, downloaded = true, localPath = localPath
+            isMine = false, status = "done", progress = 100, downloaded = true, localPath = localPath,
+            roomKey = key
         };
         bool added = UpsertAndSave(msg);
         NotifyChanged();
@@ -102,13 +119,14 @@ public sealed partial class WendyPcBridge
             return new WendyMsg
             {
                 id = id, sender = sender, type = "file", filename = string.IsNullOrEmpty(filename) ? "file" : filename,
-                size = sz, url = url, mimeType = GuessMime(filename), timestamp = ts, isMine = sender == _nickname
+                size = sz, url = url, mimeType = GuessMime(filename), timestamp = ts, isMine = sender == _nickname,
+                roomKey = _roomKey
             };
         }
 
         string text = el.TryGetProperty("text", out var txEl) ? (txEl.GetString() ?? "") : "";
         if (string.IsNullOrWhiteSpace(text)) return null;
-        return new WendyMsg { id = id, sender = sender, type = "text", text = text, mimeType = "text/plain", timestamp = ts, isMine = sender == _nickname };
+        return new WendyMsg { id = id, sender = sender, type = "text", text = text, mimeType = "text/plain", timestamp = ts, isMine = sender == _nickname, roomKey = _roomKey };
     }
 
     private bool UpsertAndSave(WendyMsg msg)
@@ -134,14 +152,20 @@ public sealed partial class WendyPcBridge
         }
         else
         {
-            bool dup = _messages.Any(m => m.sender == msg.sender && m.type == msg.type && m.text == msg.text && m.filename == msg.filename && Math.Abs(m.timestamp - msg.timestamp) < 1500);
+            bool dup = _messages.Any(m =>
+                m.roomKey == msg.roomKey &&
+                m.sender == msg.sender &&
+                m.type == msg.type &&
+                m.text == msg.text &&
+                m.filename == msg.filename &&
+                Math.Abs(m.timestamp - msg.timestamp) < 1500);
             if (!dup)
             {
                 _messages.Add(msg);
                 added = true;
             }
         }
-        while (_messages.Count > 250) _messages.RemoveAt(0);
+        while (_messages.Count > MaxSharedHistoryMessages) _messages.RemoveAt(0);
         return added;
     }
 
@@ -164,22 +188,72 @@ public sealed partial class WendyPcBridge
 
     private void PersistLocked()
     {
-        if (string.IsNullOrEmpty(_roomKey)) return;
-        try { File.WriteAllText(HistoryFilePath(_roomKey), JsonSerializer.Serialize(_messages), Encoding.UTF8); } catch { }
-    }
-
-    private List<WendyMsg> LoadHistory(string key)
-    {
         try
         {
-            string p = HistoryFilePath(key);
-            if (!File.Exists(p)) return [];
-            return JsonSerializer.Deserialize<List<WendyMsg>>(File.ReadAllText(p, Encoding.UTF8)) ?? [];
+            string path = SharedHistoryFilePath();
+            string tmpPath = path + ".tmp";
+            File.WriteAllText(tmpPath, JsonSerializer.Serialize(_messages), Encoding.UTF8);
+            File.Move(tmpPath, path, overwrite: true);
         }
-        catch { return []; }
+        catch { }
     }
 
-    private string HistoryFilePath(string key) => Path.Combine(_storageDir, $"history_{key}.json");
+    private void LoadSharedHistoryOnStartup()
+    {
+        lock (_sync)
+        {
+            _messages.Clear();
+            string sharedPath = SharedHistoryFilePath();
+            if (File.Exists(sharedPath))
+            {
+                try
+                {
+                    var loaded = JsonSerializer.Deserialize<List<WendyMsg>>(File.ReadAllText(sharedPath, Encoding.UTF8));
+                    if (loaded != null) _messages.AddRange(loaded);
+                }
+                catch { }
+            }
+            else
+            {
+                var migrated = new List<WendyMsg>();
+                try
+                {
+                    foreach (string file in Directory.EnumerateFiles(_storageDir, "history_*.json"))
+                    {
+                        if (string.Equals(file, sharedPath, StringComparison.OrdinalIgnoreCase)) continue;
+                        string stem = Path.GetFileNameWithoutExtension(file);
+                        string room = stem.StartsWith("history_", StringComparison.OrdinalIgnoreCase)
+                            ? stem["history_".Length..]
+                            : string.Empty;
+                        try
+                        {
+                            var list = JsonSerializer.Deserialize<List<WendyMsg>>(File.ReadAllText(file, Encoding.UTF8));
+                            if (list == null) continue;
+                            foreach (var m in list)
+                            {
+                                if (string.IsNullOrEmpty(m.roomKey)) m.roomKey = room;
+                                migrated.Add(m);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+
+                if (migrated.Count > 0)
+                {
+                    foreach (var m in migrated.OrderBy(x => x.timestamp))
+                    {
+                        UpsertMessageLocked(m);
+                    }
+                    PersistLocked();
+                }
+            }
+            RefreshDownloadedFlagsLocked();
+        }
+    }
+
+    private string SharedHistoryFilePath() => Path.Combine(_storageDir, "history_shared.json");
 
     private bool PruneExpiredPeers(long nowMs)
     {
@@ -267,7 +341,8 @@ public sealed partial class WendyPcBridge
     {
         id = m.id, sender = m.sender, type = m.type, text = m.text, filename = m.filename,
         size = m.size, loadedBytes = m.loadedBytes, url = m.url, mimeType = m.mimeType, timestamp = m.timestamp,
-        isMine = m.isMine, status = m.status, stageText = m.stageText, progress = m.progress, downloaded = m.downloaded, localPath = m.localPath
+        isMine = m.isMine, status = m.status, stageText = m.stageText, progress = m.progress, downloaded = m.downloaded, localPath = m.localPath,
+        roomKey = m.roomKey
     };
 
     private void NotifyChanged() => StateChanged?.Invoke();

@@ -39,6 +39,7 @@ public sealed partial class WendyPcBridge : IDisposable
         public long loadedBytes { get; set; }
         public bool downloaded { get; set; }
         public string localPath { get; set; } = "";
+        public string roomKey { get; set; } = "";
     }
 
     public sealed record WendyPeerDto(string ip, int port, string pin, string name, string deviceType, long lastSeenMs);
@@ -126,6 +127,7 @@ public sealed partial class WendyPcBridge : IDisposable
             OnHostPeerConnected,
             OnHostIncomingText,
             OnHostIncomingFile);
+        LoadSharedHistoryOnStartup();
         _hostServer.Start();
     }
 
@@ -200,7 +202,7 @@ public sealed partial class WendyPcBridge : IDisposable
         _targetPort = safePort;
         _targetPin = (pin ?? "").Trim();
         _targetName = cleanName;
-        _roomKey = Regex.Replace(cleanIp, @"[^0-9.]", "_");
+        _roomKey = NormalizeRoomKey(cleanIp);
         _error = "";
         _status = "connecting";
         _onlineCount = 1;
@@ -208,8 +210,6 @@ public sealed partial class WendyPcBridge : IDisposable
         lock (_sync)
         {
             _pendingTexts.Clear();
-            _messages.Clear();
-            _messages.AddRange(LoadHistory(_roomKey));
             RefreshDownloadedFlagsLocked();
         }
 
@@ -280,6 +280,7 @@ public sealed partial class WendyPcBridge : IDisposable
         _targetPort = 0;
         _targetPin = "";
         _targetName = "";
+        _roomKey = "";
         _status = "idle";
         _error = "";
         _onlineCount = 1;
@@ -291,6 +292,7 @@ public sealed partial class WendyPcBridge : IDisposable
         string clean = (text ?? "").Trim();
         if (string.IsNullOrEmpty(clean) || string.IsNullOrEmpty(_targetIp)) return false;
 
+        string msgRoomKey = _roomKey;
         var msg = new WendyMsg
         {
             id = Guid.NewGuid().ToString(),
@@ -301,13 +303,14 @@ public sealed partial class WendyPcBridge : IDisposable
             timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             isMine = true,
             status = (_isHostingRoom || _status == "connected") ? "done" : "sending",
-            progress = 100
+            progress = 100,
+            roomKey = msgRoomKey
         };
         UpsertAndSave(msg);
 
         if (_isHostingRoom)
         {
-            _ = _hostServer.BroadcastJsonAsync(new { type = "text", id = msg.id, sender = _nickname, text = clean, timestamp = msg.timestamp });
+            _ = _hostServer.BroadcastJsonAsync(new { type = "text", id = msg.id, sender = _nickname, text = clean, timestamp = msg.timestamp }, msgRoomKey);
             NotifyChanged();
             return true;
         }
@@ -349,12 +352,10 @@ public sealed partial class WendyPcBridge : IDisposable
 
     public void ClearHistory()
     {
-        if (string.IsNullOrEmpty(_roomKey)) return;
         lock (_sync)
         {
             _messages.Clear();
-            string path = HistoryFilePath(_roomKey);
-            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            PersistLocked();
         }
         NotifyChanged();
     }

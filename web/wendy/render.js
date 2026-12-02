@@ -170,8 +170,13 @@ export function createWendyRenderers({ els, adapter, ctxMenu, isMobile, onOpenVi
       if (!els.errBox.hidden) els.errBox.textContent = state.error;
     }
     if (els.reopenBtn) {
-      els.reopenBtn.hidden = !active;
-      if (els.reopenLabel) els.reopenLabel.textContent = `Открыть чат: ${state.targetName || 'WendyDrop'}`;
+      const hasHistory = Array.isArray(state.messages) && state.messages.length > 0;
+      els.reopenBtn.hidden = !active && !hasHistory;
+      if (els.reopenLabel) {
+        els.reopenLabel.textContent = active
+          ? `Открыть чат: ${state.targetName || 'WendyDrop'}`
+          : 'Открыть историю WendyDrop';
+      }
     }
     if (!els.peersList) return;
     if (!peers.length) {

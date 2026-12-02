@@ -23,16 +23,18 @@ internal sealed class WendyHostServer : IDisposable
     private const string WebSocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private const string DiscoverPayload = "WENDYDROP_DISCOVER";
 
+    private sealed record WsClientEntry(WebSocket Socket, string RoomKey);
+
     private readonly Func<string> _getNickname;
     private readonly Func<string> _getPin;
-    private readonly Func<List<WendyPcBridge.WendyMsg>> _getHistory;
+    private readonly Func<string, List<WendyPcBridge.WendyMsg>> _getHistory;
     private readonly Func<string, string?> _resolveDownloadPath;
     private readonly Action<string, string, string> _onPeerConnected;
-    private readonly Action<string, string, string, long> _onIncomingText;
-    private readonly Action<string, string, string, long, string> _onIncomingFile;
+    private readonly Action<string, string, string, long, string> _onIncomingText;
+    private readonly Action<string, string, string, long, string, string> _onIncomingFile;
     private readonly string _downloadsDir;
 
-    private readonly ConcurrentDictionary<Guid, WebSocket> _wsClients = new();
+    private readonly ConcurrentDictionary<Guid, WsClientEntry> _wsClients = new();
     private TcpListener? _listener;
     private UdpClient? _udpResponder;
     private CancellationTokenSource? _cts;
@@ -44,11 +46,11 @@ internal sealed class WendyHostServer : IDisposable
         string downloadsDir,
         Func<string> getNickname,
         Func<string> getPin,
-        Func<List<WendyPcBridge.WendyMsg>> getHistory,
+        Func<string, List<WendyPcBridge.WendyMsg>> getHistory,
         Func<string, string?> resolveDownloadPath,
         Action<string, string, string> onPeerConnected,
-        Action<string, string, string, long> onIncomingText,
-        Action<string, string, string, long, string> onIncomingFile)
+        Action<string, string, string, long, string> onIncomingText,
+        Action<string, string, string, long, string, string> onIncomingFile)
     {
         _downloadsDir = downloadsDir;
         _getNickname = getNickname;
@@ -87,20 +89,25 @@ internal sealed class WendyHostServer : IDisposable
         _ = Task.Run(() => UdpResponderLoopAsync(_cts.Token));
     }
 
-    public async Task BroadcastJsonAsync(object payload)
+    public async Task BroadcastJsonAsync(object payload, string? targetRoomKey = null)
     {
         if (_wsClients.IsEmpty) return;
         byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload));
         foreach (var kv in _wsClients)
         {
-            if (kv.Value.State != WebSocketState.Open)
+            if (kv.Value.Socket.State != WebSocketState.Open)
             {
                 _wsClients.TryRemove(kv.Key, out _);
                 continue;
             }
+            if (!string.IsNullOrEmpty(targetRoomKey) &&
+                !string.Equals(kv.Value.RoomKey, targetRoomKey, StringComparison.Ordinal))
+            {
+                continue;
+            }
             try
             {
-                await kv.Value.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
+                await kv.Value.Socket.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
             }
             catch
             {
@@ -199,7 +206,7 @@ internal sealed class WendyHostServer : IDisposable
             if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(req.Path, "/upload", StringComparison.Ordinal))
             {
-                await HandleUploadAsync(stream, req, ct).ConfigureAwait(false);
+                await HandleUploadAsync(stream, req, remoteIp, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -242,13 +249,14 @@ internal sealed class WendyHostServer : IDisposable
 
         using WebSocket ws = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(15));
         Guid id = Guid.NewGuid();
-        _wsClients[id] = ws;
+        string peerRoomKey = WendyPcBridge.NormalizeRoomKey(remoteIp);
+        _wsClients[id] = new WsClientEntry(ws, peerRoomKey);
         _onPeerConnected(remoteIp, peerName, _getPin());
 
         try
         {
             await BroadcastJsonAsync(new { type = "online_count", count = _wsClients.Count + 1 }).ConfigureAwait(false);
-            var history = _getHistory();
+            var history = _getHistory(remoteIp);
             if (history.Count > 0)
             {
                 byte[] histBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type = "history_sync", messages = history }));
@@ -266,7 +274,7 @@ internal sealed class WendyHostServer : IDisposable
 
                 string txt = Encoding.UTF8.GetString(ms.ToArray());
                 ms.SetLength(0);
-                HandleIncomingWsText(txt, peerName);
+                HandleIncomingWsText(txt, peerName, remoteIp, peerRoomKey);
             }
         }
         catch { }
@@ -278,7 +286,7 @@ internal sealed class WendyHostServer : IDisposable
         }
     }
 
-    private void HandleIncomingWsText(string raw, string defaultPeerName)
+    private void HandleIncomingWsText(string raw, string defaultPeerName, string remoteIp, string peerRoomKey)
     {
         try
         {
@@ -294,15 +302,15 @@ internal sealed class WendyHostServer : IDisposable
                 long ts = root.TryGetProperty("timestamp", out var tsEl) && tsEl.TryGetInt64(out long tv) ? tv : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 if (!string.IsNullOrWhiteSpace(text))
                 {
-                    _onIncomingText(id, sender, text, ts);
-                    _ = BroadcastJsonAsync(new { type = "text", id, sender, text, timestamp = ts });
+                    _onIncomingText(id, sender, text, ts, remoteIp);
+                    _ = BroadcastJsonAsync(new { type = "text", id, sender, text, timestamp = ts }, peerRoomKey);
                 }
             }
         }
         catch { }
     }
 
-    private async Task HandleUploadAsync(NetworkStream stream, ParsedHttpRequest req, CancellationToken ct)
+    private async Task HandleUploadAsync(NetworkStream stream, ParsedHttpRequest req, string remoteIp, CancellationToken ct)
     {
         if (req.ContentLength < 0)
         {
@@ -352,8 +360,9 @@ internal sealed class WendyHostServer : IDisposable
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             string finalName = Path.GetFileName(dstPath);
             string url = $"/files/{Uri.EscapeDataString(finalName)}";
-            _onIncomingFile(msgId, sender, finalName, written, dstPath);
-            await BroadcastJsonAsync(new { type = "file", id = msgId, sender, filename = finalName, size = written, url, timestamp = ts }).ConfigureAwait(false);
+            string peerRoomKey = WendyPcBridge.NormalizeRoomKey(remoteIp);
+            _onIncomingFile(msgId, sender, finalName, written, dstPath, remoteIp);
+            await BroadcastJsonAsync(new { type = "file", id = msgId, sender, filename = finalName, size = written, url, timestamp = ts }, peerRoomKey).ConfigureAwait(false);
             await HttpHelper.WriteJsonAsync(stream, 200, "OK", new { ok = true, id = msgId, filename = finalName, size = written, url }, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -391,7 +400,7 @@ internal sealed class WendyHostServer : IDisposable
         try { _udpResponder?.Dispose(); } catch { }
         foreach (var kv in _wsClients)
         {
-            try { kv.Value.Dispose(); } catch { }
+            try { kv.Value.Socket.Dispose(); } catch { }
         }
         _wsClients.Clear();
     }

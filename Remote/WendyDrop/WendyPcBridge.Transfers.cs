@@ -109,7 +109,8 @@ public sealed partial class WendyPcBridge
             stageText = "Подготовка папки",
             progress = 0,
             downloaded = false,
-            localPath = ""
+            localPath = "",
+            roomKey = _roomKey
         };
         UpsertAndSave(msg);
         NotifyChanged();
@@ -215,14 +216,16 @@ public sealed partial class WendyPcBridge
             string hostName = Path.GetFileName(storedPath);
             string hostUrl = $"/files/{Uri.EscapeDataString(hostName)}";
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string msgRoomKey = _roomKey;
             var hostMsg = new WendyMsg
             {
                 id = id, sender = _nickname, type = "file", filename = hostName, size = actualSize,
                 url = hostUrl, mimeType = GuessMime(hostName), timestamp = ts, isMine = true,
-                status = "done", progress = 100, downloaded = true, localPath = storedPath
+                status = "done", progress = 100, downloaded = true, localPath = storedPath,
+                roomKey = msgRoomKey
             };
             UpsertAndSave(hostMsg);
-            await _hostServer.BroadcastJsonAsync(new { type = "file", id, sender = _nickname, filename = hostName, size = actualSize, url = hostUrl, timestamp = ts }).ConfigureAwait(false);
+            await _hostServer.BroadcastJsonAsync(new { type = "file", id, sender = _nickname, filename = hostName, size = actualSize, url = hostUrl, timestamp = ts }, msgRoomKey).ConfigureAwait(false);
             NotifyChanged();
             return (true, null);
         }
@@ -248,6 +251,7 @@ public sealed partial class WendyPcBridge
         msg.progress = 0;
         msg.downloaded = !string.IsNullOrEmpty(localSourcePath) && File.Exists(localSourcePath);
         msg.localPath = localSourcePath;
+        if (string.IsNullOrEmpty(msg.roomKey)) msg.roomKey = _roomKey;
         UpsertAndSave(msg);
         NotifyChanged();
 
