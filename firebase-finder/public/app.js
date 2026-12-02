@@ -1,5 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import { getDatabase, ref, onValue, set, off } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
+import { getDatabase, ref, onValue, set, remove, off } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
+import { saveMediaItems, listMediaItems, deleteMediaItem, clearRoomMedia } from './evidence-store.js';
 
 const DB_URL = 'https://luminacontrol-find-default-rtdb.firebaseio.com';
 const STORAGE_CODE_KEY = 'lumina_finder_access_code_v1';
@@ -38,11 +39,17 @@ const phoneReplyWrap = el('phoneReplyWrap');
 const phoneReplyMeta = el('phoneReplyMeta');
 const phoneReplyText = el('phoneReplyText');
 const clearReplyBtn = el('clearReplyBtn');
+const audioDurationSelect = el('audioDurationSelect');
+const audioStreamBtn = el('audioStreamBtn');
+const evidenceFeed = el('evidenceFeed');
+const clearArchiveBtn = el('clearArchiveBtn');
 
 let activeRoomRef = null;
 let currentRoomKey = '';
 let currentCode = '';
 let lastCoordsStr = '';
+let isAudioStreaming = false;
+const drainedCloudKeys = new Set();
 
 async function computeRoomKey(accessCode) {
   const bytes = new TextEncoder().encode(`lumina-find:${accessCode.trim()}`);
@@ -167,6 +174,158 @@ function fmtTime(ms) {
   return new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+function fmtDateTime(ms) {
+  if (!ms) return '—';
+  return new Date(ms).toLocaleString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+}
+
+function reasonLabel(reason) {
+  const map = {
+    siren: 'Сирена',
+    volume: 'Громкость',
+    screen: 'Экран',
+    reply: 'Ответ',
+    stream: 'Поток',
+    manual: 'Вручную'
+  };
+  return map[reason] || 'Событие';
+}
+
+async function renderEvidenceFeed() {
+  if (!currentRoomKey || !evidenceFeed) return;
+  try {
+    const items = await listMediaItems(currentRoomKey);
+    const hasItems = items.length > 0;
+    evidenceFeed.hidden = !hasItems;
+    el('mediaEmpty').hidden = hasItems;
+    if (clearArchiveBtn) clearArchiveBtn.hidden = !hasItems;
+    el('mediaMeta').textContent = `${items.length} файл.`;
+
+    if (!hasItems) {
+      evidenceFeed.replaceChildren();
+      return;
+    }
+
+    evidenceFeed.replaceChildren(...items.map((item) => {
+      const card = document.createElement('div');
+      card.className = 'evidence-item';
+
+      const head = document.createElement('div');
+      head.className = 'evidence-head';
+
+      const title = document.createElement('span');
+      title.className = 'evidence-title';
+      const kindText = item.kind === 'audio'
+        ? `Аудио ${item.durationSec || 15} сек`
+        : (item.facing === 'front' ? 'Селфи' : 'Основная');
+      title.textContent = `${kindText} · ${reasonLabel(item.reason)} · ${fmtDateTime(item.timestampMs)}`;
+
+      const acts = document.createElement('div');
+      acts.className = 'evidence-acts';
+
+      const dl = document.createElement('a');
+      dl.className = 'media-link';
+      dl.href = item.dataUrl;
+      dl.download = item.kind === 'audio'
+        ? `lumina-audio-${item.timestampMs}.m4a`
+        : `lumina-${item.facing || 'cam'}-${item.timestampMs}.jpg`;
+      dl.textContent = 'Скачать';
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn btn-ghost btn-sm';
+      del.textContent = '✕';
+      del.setAttribute('aria-label', 'Удалить файл из локального архива');
+      del.addEventListener('click', async () => {
+        await deleteMediaItem(item.uid);
+        await renderEvidenceFeed();
+      });
+
+      acts.append(dl, del);
+      head.append(title, acts);
+      card.appendChild(head);
+
+      if (item.kind === 'audio') {
+        const player = document.createElement('audio');
+        player.controls = true;
+        player.className = 'audio-player';
+        player.src = item.dataUrl;
+        card.appendChild(player);
+      } else {
+        const img = document.createElement('img');
+        img.className = 'evidence-img';
+        img.loading = 'lazy';
+        img.alt = `${kindText} (${reasonLabel(item.reason)})`;
+        img.src = item.dataUrl;
+        card.appendChild(img);
+      }
+      return card;
+    }));
+  } catch (err) {
+    setCmdStatus(`Ошибка архива: ${err?.message || err}`, 'err');
+  }
+}
+
+async function syncIncomingMedia(data) {
+  if (!currentRoomKey) return;
+  const toSave = [];
+  const inbox = data?.inboxMedia;
+  if (inbox && typeof inbox === 'object') {
+    for (const [key, val] of Object.entries(inbox)) {
+      if (!val || !val.dataUrl || drainedCloudKeys.has(`${currentRoomKey}:${key}`)) continue;
+      toSave.push({
+        id: val.id || key,
+        firebaseKey: key,
+        kind: val.kind || 'photo',
+        facing: val.facing || '',
+        reason: val.reason || 'manual',
+        durationSec: val.durationSec || 0,
+        dataUrl: val.dataUrl,
+        timestampMs: val.timestampMs || Date.now()
+      });
+    }
+  }
+
+  // Legacy single photo/audio fallback when inboxMedia wasn't populated yet
+  if (data?.photo?.ok && data.photo.dataUrl) {
+    toSave.push({
+      id: `photo_${data.photo.timestampMs || 0}_${data.photo.facing || ''}`,
+      kind: 'photo',
+      facing: data.photo.facing || 'back',
+      reason: data.photo.reason || 'manual',
+      dataUrl: data.photo.dataUrl,
+      timestampMs: data.photo.timestampMs || Date.now()
+    });
+  }
+  if (data?.audio?.ok && data.audio.dataUrl) {
+    toSave.push({
+      id: `audio_${data.audio.timestampMs || 0}`,
+      kind: 'audio',
+      durationSec: data.audio.durationSec || 15,
+      reason: data.audio.reason || 'manual',
+      dataUrl: data.audio.dataUrl,
+      timestampMs: data.audio.timestampMs || Date.now()
+    });
+  }
+
+  if (toSave.length > 0) {
+    try {
+      const savedKeys = await saveMediaItems(currentRoomKey, toSave);
+      for (const fbKey of savedKeys) {
+        drainedCloudKeys.add(`${currentRoomKey}:${fbKey}`);
+        remove(ref(db, `phones/${currentRoomKey}/inboxMedia/${fbKey}`)).catch(() => {});
+      }
+    } catch {}
+  }
+  await renderEvidenceFeed();
+}
+
 function showPairingScreen(allowBack = false) {
   loginCard.hidden = false;
   consoleView.hidden = true;
@@ -188,12 +347,19 @@ function renderSnapshot(data) {
   deviceTitle.textContent = devName;
 
   const ringing = Boolean(status.ringing);
+  isAudioStreaming = Boolean(status.audioStreaming);
   if (statusGlyph) {
     statusGlyph.className = ringing ? 'locator-glyph is-ringing' : (info.online ? 'locator-glyph is-online' : 'locator-glyph');
   }
-  ringBadge.textContent = ringing ? 'Сирена и вспышка активны' : (info.online ? 'В сети · готов к поиску' : 'Ожидание отклика устройства');
+  ringBadge.textContent = ringing
+    ? 'Сирена и вспышка активны'
+    : (isAudioStreaming ? 'Идёт потоковая запись звука' : (info.online ? 'В сети · готов к поиску' : 'Ожидание отклика устройства'));
   ringStartBtn.classList.toggle('is-active', ringing);
   ringStopBtn.className = ringing ? 'btn btn-ok btn-lg' : 'btn btn-surface btn-lg';
+  if (audioStreamBtn) {
+    audioStreamBtn.textContent = isAudioStreaming ? 'Стоп поток' : 'Поток 15с';
+    audioStreamBtn.className = isAudioStreaming ? 'btn btn-danger' : 'btn btn-surface';
+  }
 
   const batt = status.batteryPct ?? loc?.batteryPct ?? -1;
   batteryPill.textContent = batt >= 0 ? `${batt}%` : '—%';
@@ -226,34 +392,7 @@ function renderSnapshot(data) {
     el('locBody').hidden = true;
   }
 
-  let hasMedia = false;
-  if (photo && photo.ok && photo.dataUrl) {
-    hasMedia = true;
-    el('photoWrap').hidden = false;
-    el('photoLabel').textContent = `Снимок (${photo.facing === 'front' ? 'передняя' : 'задняя'}) · ${fmtTime(photo.timestampMs)}`;
-    el('photoPreview').src = photo.dataUrl;
-    const pLink = el('photoDownloadLink');
-    if (pLink) {
-      pLink.href = photo.dataUrl;
-      pLink.hidden = false;
-    }
-  }
-  if (audio && audio.ok && audio.dataUrl) {
-    hasMedia = true;
-    el('audioWrap').hidden = false;
-    el('audioTimeLabel').textContent = `Аудио ${audio.durationSec || 5} сек · ${fmtTime(audio.timestampMs)}`;
-    const player = el('audioPlayer');
-    if (player.src !== audio.dataUrl) player.src = audio.dataUrl;
-    const aLink = el('audioDownloadLink');
-    if (aLink) {
-      aLink.href = audio.dataUrl;
-      aLink.hidden = false;
-    }
-  }
-  el('mediaEmpty').hidden = hasMedia;
-  if (hasMedia) {
-    el('mediaMeta').textContent = fmtTime(Math.max(photo?.timestampMs || 0, audio?.timestampMs || 0));
-  }
+  syncIncomingMedia(data);
 
   const lockMsg = data?.lockMessage || null;
   const lockActive = Boolean(lockMsg?.active);
@@ -295,6 +434,7 @@ async function connectWithCode(rawCode) {
   consoleView.hidden = false;
   switchDeviceBtn.hidden = false;
   setCmdStatus('Готово', 'neutral');
+  renderEvidenceFeed();
 
   onValue(activeRoomRef, (snap) => {
     renderSnapshot(snap.val());
@@ -363,9 +503,26 @@ ringStopBtn.addEventListener('click', () => {
   sendCommand('ring_stop', {}, ringStopBtn);
 });
 el('locateBtn').addEventListener('click', (e) => sendCommand('locate', {}, e.currentTarget));
+el('burstDualBtn')?.addEventListener('click', (e) => sendCommand('burst_dual', {}, e.currentTarget));
 el('photoBackBtn').addEventListener('click', (e) => sendCommand('photo_back', {}, e.currentTarget));
 el('photoFrontBtn').addEventListener('click', (e) => sendCommand('photo_front', {}, e.currentTarget));
-el('audioBtn').addEventListener('click', (e) => sendCommand('audio', { durationSec: 5 }, e.currentTarget));
+el('audioBtn').addEventListener('click', (e) => {
+  const sec = Number(audioDurationSelect?.value) || 30;
+  sendCommand('audio', { durationSec: sec }, e.currentTarget);
+});
+audioStreamBtn?.addEventListener('click', (e) => {
+  const cmd = isAudioStreaming ? 'audio_stream_stop' : 'audio_stream_start';
+  sendCommand(cmd, { durationSec: 15 }, e.currentTarget);
+});
+clearArchiveBtn?.addEventListener('click', async () => {
+  if (!currentRoomKey) return;
+  await clearRoomMedia(currentRoomKey);
+  drainedCloudKeys.clear();
+  remove(ref(db, `phones/${currentRoomKey}/inboxMedia`)).catch(() => {});
+  sendCommand('gallery_clear', {});
+  await renderEvidenceFeed();
+  setCmdStatus('Локальный архив очищен', 'ok');
+});
 
 lockMsgSendBtn?.addEventListener('click', (e) => {
   const message = (lockMsgInput?.value || '').trim();

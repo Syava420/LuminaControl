@@ -13,7 +13,9 @@ public sealed class PhoneFinderStatus
     public string DeviceName { get; init; } = "Телефон";
     public bool Online { get; init; }
     public bool Ringing { get; init; }
+    public bool AudioStreaming { get; init; }
     public int BatteryPct { get; init; } = -1;
+    public int ArchivedFilesCount { get; init; }
     public bool HasLocation { get; init; }
     public double Lat { get; init; }
     public double Lng { get; init; }
@@ -155,6 +157,7 @@ public sealed class PhoneFinderController : IDisposable
             string devName = "Телефон";
             bool online = false;
             bool ringing = false;
+            bool audioStreaming = false;
             int batt = -1;
             long updated = 0;
             string lastErr = "";
@@ -169,6 +172,7 @@ public sealed class PhoneFinderController : IDisposable
             {
                 if (stEl.TryGetProperty("deviceName", out var dn)) devName = dn.GetString() ?? devName;
                 if (stEl.TryGetProperty("ringing", out var r) && r.ValueKind is JsonValueKind.True or JsonValueKind.False) ringing = r.GetBoolean();
+                if (stEl.TryGetProperty("audioStreaming", out var ast) && ast.ValueKind is JsonValueKind.True or JsonValueKind.False) audioStreaming = ast.GetBoolean();
                 if (stEl.TryGetProperty("batteryPct", out var b) && b.TryGetInt32(out int bv)) batt = bv;
                 if (stEl.TryGetProperty("updatedAtMs", out var u) && u.TryGetInt64(out long uv)) updated = Math.Max(updated, uv);
                 if (stEl.TryGetProperty("lastError", out var le)) lastErr = le.GetString() ?? "";
@@ -215,13 +219,18 @@ public sealed class PhoneFinderController : IDisposable
                 }
             }
 
+            FinderArchiveStore.SaveFromRoomSnapshot(roomKey, root);
+            int archiveCount = FinderArchiveStore.CountSavedFiles(roomKey);
+
             return new PhoneFinderStatus
             {
                 HasRoom = true,
                 DeviceName = devName,
                 Online = online,
                 Ringing = ringing,
+                AudioStreaming = audioStreaming,
                 BatteryPct = batt,
+                ArchivedFilesCount = archiveCount,
                 HasLocation = hasLoc,
                 Lat = lat,
                 Lng = lng,

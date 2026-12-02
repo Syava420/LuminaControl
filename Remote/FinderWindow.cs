@@ -39,6 +39,9 @@ public sealed class FinderWindow : Window
     private TextBlock _msgStateLabel = null!;
     private TextBlock _replyLabel = null!;
     private Button _clearMsgBtn = null!;
+    private Button _streamAudioBtn = null!;
+    private Button _archiveBtn = null!;
+    private bool _audioStreaming;
     private double _lastLat;
     private double _lastLng;
     private bool _hasCoords;
@@ -362,6 +365,42 @@ public sealed class FinderWindow : Window
         secRow.Children.Add(webBtn);
         _consolePanel.Children.Add(secRow);
 
+        var mediaRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        mediaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        mediaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        _streamAudioBtn = new Button
+        {
+            Content = "Поток аудио (15с)",
+            Margin = new Thickness(0, 0, 4, 0),
+            Cursor = Cursors.Hand
+        };
+        Styles.StyleActionButton(_streamAudioBtn);
+        _streamAudioBtn.Padding = new Thickness(8, 8, 8, 8);
+        _streamAudioBtn.Click += async (_, _) =>
+        {
+            string cmd = _audioStreaming ? "audio_stream_stop" : "audio_stream_start";
+            await DispatchAsync(cmd, 15);
+        };
+        mediaRow.Children.Add(_streamAudioBtn);
+
+        _archiveBtn = new Button
+        {
+            Content = "Архив (0)",
+            Margin = new Thickness(4, 0, 0, 0),
+            Cursor = Cursors.Hand
+        };
+        Styles.StyleActionButton(_archiveBtn);
+        _archiveBtn.Padding = new Thickness(8, 8, 8, 8);
+        _archiveBtn.Click += (_, _) =>
+        {
+            string dir = FinderArchiveStore.GetRoomFolder(_remote.Config.FinderRoomKey);
+            OpenUrl(dir);
+        };
+        Grid.SetColumn(_archiveBtn, 1);
+        mediaRow.Children.Add(_archiveBtn);
+        _consolePanel.Children.Add(mediaRow);
+
         // Location card
         var locCard = new Border
         {
@@ -493,7 +532,7 @@ public sealed class FinderWindow : Window
                 _toastLabel.Text = "Введите текст сообщения";
                 return;
             }
-            await DispatchAsync("lock_message", txt, _phoneInput.Text.Trim());
+            await DispatchAsync("lock_message", 5, txt, _phoneInput.Text.Trim());
         };
         msgBtnRow.Children.Add(sendMsgBtn);
 
@@ -549,10 +588,10 @@ public sealed class FinderWindow : Window
         _togglePairBtn.Content = _showPairEditor ? "Скрыть" : "Сменить код";
     }
 
-    private async Task DispatchAsync(string cmd, string? message = null, string? phone = null)
+    private async Task DispatchAsync(string cmd, int durationSec = 5, string? message = null, string? phone = null)
     {
         _toastLabel.Text = "Отправка команды...";
-        var (localSent, cloudSent, err) = await _remote.Finder.SendCommandAsync(cmd, 5, message, phone);
+        var (localSent, cloudSent, err) = await _remote.Finder.SendCommandAsync(cmd, durationSec, message, phone);
         if (localSent || cloudSent)
         {
             var via = localSent && cloudSent ? "Wi-Fi + Облако" : (localSent ? "Wi-Fi" : "Облако");
@@ -595,6 +634,10 @@ public sealed class FinderWindow : Window
             _ringBtn.Visibility = Visibility.Visible;
             _stopBtn.Visibility = Visibility.Collapsed;
         }
+
+        _audioStreaming = st.AudioStreaming;
+        _streamAudioBtn.Content = st.AudioStreaming ? "Стоп поток" : "Поток аудио (15с)";
+        _archiveBtn.Content = $"Архив ({st.ArchivedFilesCount})";
 
         string when = st.UpdatedAtMs > 0
             ? DateTimeOffset.FromUnixTimeMilliseconds(st.UpdatedAtMs).ToLocalTime().ToString("HH:mm:ss")

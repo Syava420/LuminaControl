@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#121214">
   <title>Lumina Локатор — Поиск устройства</title>
-  <link rel="stylesheet" href="style.css?v=20261202c">
+  <link rel="stylesheet" href="style.css?v=20261202d">
 </head>
 <body>
   <main class="shell">
@@ -108,16 +108,15 @@
               </span>
               <span class="tile-sub">Запросить GPS</span>
             </button>
-            <button id="audioBtn" type="button" class="btn btn-surface action-tile">
+            <button id="burstDualBtn" type="button" class="btn btn-surface action-tile">
               <span class="tile-head">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                  <line x1="12" y1="19" x2="12" y2="23" />
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <circle cx="12" cy="12" r="3" />
                 </svg>
-                <span class="tile-title">Запись звука</span>
+                <span class="tile-title">Обе камеры</span>
               </span>
-              <span class="tile-sub">Микрофон · 5 сек</span>
+              <span class="tile-sub">Серия фронт + тыл</span>
             </button>
             <button id="photoBackBtn" type="button" class="btn btn-surface action-tile">
               <span class="tile-head">
@@ -139,6 +138,16 @@
               </span>
               <span class="tile-sub">Передняя камера</span>
             </button>
+          </div>
+
+          <div class="audio-controls-bar">
+            <select id="audioDurationSelect" class="audio-select" aria-label="Длительность аудиозаписи">
+              <option value="15">15 сек</option>
+              <option value="30" selected>30 сек</option>
+              <option value="60">60 сек</option>
+            </select>
+            <button id="audioBtn" type="button" class="btn btn-surface">Записать звук</button>
+            <button id="audioStreamBtn" type="button" class="btn btn-surface">Поток 15с</button>
           </div>
         </article>
 
@@ -195,29 +204,19 @@
 
         <article class="card media-card">
           <div class="card-head">
-            <h2>Камера и микрофон</h2>
-            <span id="mediaMeta" class="pill-muted">Ожидание</span>
-          </div>
-          <div id="audioWrap" class="audio-wrap" hidden>
-            <div class="media-subhead">
-              <div class="label" id="audioTimeLabel">Аудиозапись</div>
-              <a id="audioDownloadLink" class="media-link" download="lumina-audio.m4a" hidden>Скачать</a>
+            <h2>Локальный архив</h2>
+            <div class="media-head-actions">
+              <span id="mediaMeta" class="pill-muted">0 файлов</span>
+              <button id="clearArchiveBtn" type="button" class="btn btn-ghost btn-sm" hidden>Удалить все</button>
             </div>
-            <audio id="audioPlayer" controls class="audio-player"></audio>
           </div>
-          <div id="photoWrap" class="photo-wrap" hidden>
-            <div class="media-subhead">
-              <div class="label" id="photoLabel">Последний снимок</div>
-              <a id="photoDownloadLink" class="media-link" download="lumina-photo.jpg" hidden>Скачать фото</a>
-            </div>
-            <img id="photoPreview" alt="Снимок с камеры телефона">
-          </div>
-          <p id="mediaEmpty" class="empty-box">Здесь появятся свежие снимки с камер и аудиозапись с микрофона.</p>
+          <div id="evidenceFeed" class="evidence-feed" hidden></div>
+          <p id="mediaEmpty" class="empty-box">Снимки с камер и аудиозаписи автоматически сохраняются в локальный кэш браузера и удаляются из облака.</p>
         </article>
       </div>
     </section>
   </main>
 
-  <script type="module" src="app.js?v=20261202c"></script>
+  <script type="module" src="app.js?v=20261202d"></script>
 </body>
 </html>
