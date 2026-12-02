@@ -10,6 +10,7 @@ export function initFinderSettings({ showToast, haptic }) {
   const urlNote = document.getElementById('finderUrlNote');
   const permsNote = document.getElementById('finderPermsNote');
   const permsBtn = document.getElementById('finderPermsBtn');
+  const overlayBtn = document.getElementById('finderOverlayBtn');
   const testRingBtn = document.getElementById('finderTestRingBtn');
   const stopRingBtn = document.getElementById('finderStopRingBtn');
   const wifiAdbBtn = document.getElementById('finderWifiAdbBtn');
@@ -41,9 +42,15 @@ export function initFinderSettings({ showToast, haptic }) {
         p.backgroundLocation ? 'Фон-GPS ✓' : 'Фон-GPS ✕',
         p.camera ? 'Камера ✓' : 'Камера ✕',
         p.microphone ? 'Микрофон ✓' : 'Микрофон ✕',
-        p.notifications ? 'Уведомл. ✓' : 'Уведомл. ✕'
+        p.notifications ? 'Уведомл. ✓' : 'Уведомл. ✕',
+        p.overlay ? 'Поверх окон ✓' : 'Поверх окон ✕'
       ];
       permsNote.textContent = flags.join(' · ');
+      if (overlayBtn && window.LuminaFinder?.openOverlayPermissionSettings) {
+        const needsOverlay = !p.overlay || !p.fullScreenIntent;
+        overlayBtn.hidden = !needsOverlay;
+        overlayBtn.textContent = !p.overlay ? 'Поверх окон' : 'Полный экран';
+      }
     }
     if (stopRingBtn) stopRingBtn.hidden = !st.ringing;
     if (testRingBtn) testRingBtn.hidden = Boolean(st.ringing);
@@ -114,6 +121,11 @@ export function initFinderSettings({ showToast, haptic }) {
   permsBtn?.addEventListener('click', () => {
     haptic?.();
     window.LuminaFinder.requestPermissions?.();
+  });
+
+  overlayBtn?.addEventListener('click', () => {
+    haptic?.();
+    window.LuminaFinder.openOverlayPermissionSettings?.();
   });
 
   testRingBtn?.addEventListener('click', () => {

@@ -37,6 +37,7 @@ public sealed class FinderWindow : Window
     private TextBox _msgInput = null!;
     private TextBox _phoneInput = null!;
     private TextBlock _msgStateLabel = null!;
+    private TextBlock _replyLabel = null!;
     private Button _clearMsgBtn = null!;
     private double _lastLat;
     private double _lastLng;
@@ -508,6 +509,19 @@ public sealed class FinderWindow : Window
         msgBtnRow.Children.Add(_clearMsgBtn);
 
         msgStack.Children.Add(msgBtnRow);
+
+        _replyLabel = new TextBlock
+        {
+            Text = "",
+            Foreground = new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC)),
+            FontFamily = Styles.MainFont,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 0),
+            Visibility = Visibility.Collapsed
+        };
+        msgStack.Children.Add(_replyLabel);
+
         msgCard.Child = msgStack;
         _consolePanel.Children.Add(msgCard);
 
@@ -604,10 +618,25 @@ public sealed class FinderWindow : Window
             _openMapBtn.Visibility = Visibility.Visible;
         }
 
-        _msgStateLabel.Text = st.LockMessageActive ? "Активно на экране" : "Скрыто";
+        _msgStateLabel.Text = st.LockMessageActive ? "На экране" : "Скрыто";
         _msgStateLabel.Foreground = st.LockMessageActive
             ? new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC))
             : Styles.BrushTextMuted;
+
+        if (!string.IsNullOrWhiteSpace(st.ReplyText))
+        {
+            string rTime = st.ReplyTimestampMs > 0
+                ? DateTimeOffset.FromUnixTimeMilliseconds(st.ReplyTimestampMs).ToLocalTime().ToString("HH:mm:ss")
+                : "";
+            _replyLabel.Text = string.IsNullOrEmpty(rTime)
+                ? $"Ответ с телефона: {st.ReplyText}"
+                : $"Ответ ({rTime}): {st.ReplyText}";
+            _replyLabel.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _replyLabel.Visibility = Visibility.Collapsed;
+        }
     }
 
     private static void OpenUrl(string url)

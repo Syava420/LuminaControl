@@ -24,6 +24,8 @@ public sealed class PhoneFinderStatus
     public bool LockMessageActive { get; init; }
     public string LockMessageText { get; init; } = string.Empty;
     public string LockMessagePhone { get; init; } = string.Empty;
+    public string ReplyText { get; init; } = string.Empty;
+    public long ReplyTimestampMs { get; init; }
     public string LastError { get; init; } = string.Empty;
     public string FinderUrl { get; init; } = string.Empty;
 }
@@ -201,6 +203,18 @@ public sealed class PhoneFinderController : IDisposable
                 if (lmEl.TryGetProperty("phone", out var mp)) lockPhone = mp.GetString() ?? "";
             }
 
+            string replyText = "";
+            long replyTs = 0;
+            if (root.TryGetProperty("reply", out var rpEl) && rpEl.ValueKind == JsonValueKind.Object)
+            {
+                bool cleared = rpEl.TryGetProperty("cleared", out var cl) && cl.ValueKind == JsonValueKind.True;
+                if (!cleared)
+                {
+                    if (rpEl.TryGetProperty("text", out var rt)) replyText = rt.GetString() ?? "";
+                    if (rpEl.TryGetProperty("timestampMs", out var rts) && rts.TryGetInt64(out long rtsv)) replyTs = rtsv;
+                }
+            }
+
             return new PhoneFinderStatus
             {
                 HasRoom = true,
@@ -218,6 +232,8 @@ public sealed class PhoneFinderController : IDisposable
                 LockMessageActive = lockActive,
                 LockMessageText = lockText,
                 LockMessagePhone = lockPhone,
+                ReplyText = replyText.Trim(),
+                ReplyTimestampMs = replyTs,
                 LastError = lastErr,
                 FinderUrl = GetEffectiveFinderUrl()
             };

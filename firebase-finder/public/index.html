@@ -144,11 +144,24 @@
 
         <article class="card lock-msg-card">
           <div class="card-head">
-            <h2>Сообщение на экран</h2>
+            <h2>Экран блокировки</h2>
             <span id="lockMsgBadge" class="pill-muted">Скрыто</span>
           </div>
-          <textarea id="lockMsgInput" class="msg-textarea" rows="3" maxlength="300" placeholder="Например: Телефон утерян. Пожалуйста, позвоните владельцу."></textarea>
-          <input id="lockPhoneInput" type="tel" class="msg-phone-input" maxlength="40" placeholder="Контактный номер (необязательно)">
+          <div id="phoneReplyWrap" class="reply-box" hidden>
+            <div class="reply-head">
+              <span id="phoneReplyMeta" class="reply-meta">Ответ с телефона</span>
+              <button id="clearReplyBtn" type="button" class="btn btn-ghost btn-sm">Очистить</button>
+            </div>
+            <p id="phoneReplyText" class="reply-text"></p>
+          </div>
+          <div class="field-group">
+            <label for="lockMsgInput" class="field-label">Сообщение на телефон</label>
+            <textarea id="lockMsgInput" class="msg-textarea" rows="2" maxlength="300" placeholder="Телефон утерян. Пожалуйста, позвоните владельцу."></textarea>
+          </div>
+          <div class="field-group">
+            <label for="lockPhoneInput" class="field-label">Контактный номер</label>
+            <input id="lockPhoneInput" type="tel" class="msg-phone-input" maxlength="40" autocomplete="tel" placeholder="+7 999 000-00-00 (необязательно)">
+          </div>
           <div class="lock-msg-actions">
             <button id="lockMsgSendBtn" type="button" class="btn btn-accent">Показать на экране</button>
             <button id="lockMsgClearBtn" type="button" class="btn btn-surface">Убрать</button>

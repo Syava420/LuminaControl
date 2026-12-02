@@ -34,6 +34,10 @@ const lockMsgInput = el('lockMsgInput');
 const lockPhoneInput = el('lockPhoneInput');
 const lockMsgSendBtn = el('lockMsgSendBtn');
 const lockMsgClearBtn = el('lockMsgClearBtn');
+const phoneReplyWrap = el('phoneReplyWrap');
+const phoneReplyMeta = el('phoneReplyMeta');
+const phoneReplyText = el('phoneReplyText');
+const clearReplyBtn = el('clearReplyBtn');
 
 let activeRoomRef = null;
 let currentRoomKey = '';
@@ -254,11 +258,21 @@ function renderSnapshot(data) {
   const lockMsg = data?.lockMessage || null;
   const lockActive = Boolean(lockMsg?.active);
   if (lockMsgBadge) {
-    lockMsgBadge.textContent = lockActive ? 'Активно на экране' : 'Скрыто';
+    lockMsgBadge.textContent = lockActive ? 'На экране' : 'Скрыто';
     lockMsgBadge.dataset.active = lockActive ? 'true' : 'false';
   }
   if (lockMsgClearBtn) {
     lockMsgClearBtn.className = lockActive ? 'btn btn-ok' : 'btn btn-surface';
+  }
+
+  const reply = data?.reply || null;
+  const hasReply = Boolean(reply && !reply.cleared && typeof reply.text === 'string' && reply.text.trim().length > 0);
+  if (phoneReplyWrap) {
+    phoneReplyWrap.hidden = !hasReply;
+    if (hasReply) {
+      phoneReplyText.textContent = reply.text.trim();
+      phoneReplyMeta.textContent = `Ответ с телефона · ${fmtTime(reply.timestampMs)}`;
+    }
   }
 }
 
@@ -366,6 +380,10 @@ lockMsgSendBtn?.addEventListener('click', (e) => {
 
 lockMsgClearBtn?.addEventListener('click', (e) => {
   sendCommand('lock_message_clear', {}, e.currentTarget);
+});
+
+clearReplyBtn?.addEventListener('click', (e) => {
+  sendCommand('reply_clear', {}, e.currentTarget);
 });
 
 // Auto-connect from URL hash `#k=...` or saved device without prompting again.
