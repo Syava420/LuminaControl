@@ -12,6 +12,10 @@ export function initFinderSettings({ showToast, haptic }) {
   const permsBtn = document.getElementById('finderPermsBtn');
   const testRingBtn = document.getElementById('finderTestRingBtn');
   const stopRingBtn = document.getElementById('finderStopRingBtn');
+  const wifiAdbBtn = document.getElementById('finderWifiAdbBtn');
+  if (wifiAdbBtn && window.LuminaFinder?.openWifiAdbSettings) {
+    wifiAdbBtn.hidden = false;
+  }
 
   function readState() {
     try {
@@ -120,6 +124,11 @@ export function initFinderSettings({ showToast, haptic }) {
   stopRingBtn?.addEventListener('click', () => {
     haptic?.();
     window.LuminaFinder.stopAlarm?.();
+  });
+
+  wifiAdbBtn?.addEventListener('click', () => {
+    haptic?.();
+    window.LuminaFinder.openWifiAdbSettings?.();
   });
 
   window.addEventListener('lumina-finder-update', render);
