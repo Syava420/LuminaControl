@@ -18,7 +18,12 @@ public sealed class PhoneFinderStatus
     public double Lat { get; init; }
     public double Lng { get; init; }
     public double AccuracyM { get; init; }
+    public string Provider { get; init; } = string.Empty;
+    public long LocationTimestampMs { get; init; }
     public long UpdatedAtMs { get; init; }
+    public bool LockMessageActive { get; init; }
+    public string LockMessageText { get; init; } = string.Empty;
+    public string LockMessagePhone { get; init; } = string.Empty;
     public string LastError { get; init; } = string.Empty;
     public string FinderUrl { get; init; } = string.Empty;
 }
@@ -79,10 +84,14 @@ public sealed class PhoneFinderController : IDisposable
         return HostingBaseUrl;
     }
 
-    public async Task<(bool localSent, bool cloudSent, string? error)> SendCommandAsync(string cmdType, int durationSec = 5)
+    public async Task<(bool localSent, bool cloudSent, string? error)> SendCommandAsync(
+        string cmdType,
+        int durationSec = 5,
+        string? message = null,
+        string? phone = null)
     {
         string cmdId = $"pc_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
-        bool localSent = _remote.Server.SendFindPhoneCommand(cmdType, cmdId, durationSec);
+        bool localSent = _remote.Server.SendFindPhoneCommand(cmdType, cmdId, durationSec, message, phone);
         bool cloudSent = false;
         string? err = null;
 
@@ -96,7 +105,9 @@ public sealed class PhoneFinderController : IDisposable
                     type = cmdType,
                     cmdId,
                     createdAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    durationSec
+                    durationSec,
+                    message = message ?? "",
+                    phone = phone ?? ""
                 });
                 using var content = new StringContent(json, Encoding.UTF8, "application/json");
                 using var resp = await _http.PutAsync($"{DbBaseUrl}/phones/{Uri.EscapeDataString(roomKey)}/command.json", content).ConfigureAwait(false);
@@ -163,6 +174,8 @@ public sealed class PhoneFinderController : IDisposable
 
             bool hasLoc = false;
             double lat = 0, lng = 0, acc = 0;
+            string provider = "";
+            long locTs = 0;
             if (root.TryGetProperty("location", out var locEl) && locEl.ValueKind == JsonValueKind.Object)
             {
                 if (locEl.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True)
@@ -171,8 +184,21 @@ public sealed class PhoneFinderController : IDisposable
                     if (locEl.TryGetProperty("lat", out var la)) lat = la.GetDouble();
                     if (locEl.TryGetProperty("lng", out var ln)) lng = ln.GetDouble();
                     if (locEl.TryGetProperty("accuracyM", out var ac)) acc = ac.GetDouble();
+                    if (locEl.TryGetProperty("provider", out var pr)) provider = pr.GetString() ?? "";
+                    if (locEl.TryGetProperty("timestampMs", out var ts) && ts.TryGetInt64(out long tsv)) locTs = tsv;
                     if (batt < 0 && locEl.TryGetProperty("batteryPct", out var lb) && lb.TryGetInt32(out int lbv)) batt = lbv;
                 }
+            }
+
+            bool lockActive = false;
+            string lockText = "";
+            string lockPhone = "";
+            if (root.TryGetProperty("lockMessage", out var lmEl) && lmEl.ValueKind == JsonValueKind.Object)
+            {
+                if (lmEl.TryGetProperty("active", out var act) && act.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    lockActive = act.GetBoolean();
+                if (lmEl.TryGetProperty("message", out var mt)) lockText = mt.GetString() ?? "";
+                if (lmEl.TryGetProperty("phone", out var mp)) lockPhone = mp.GetString() ?? "";
             }
 
             return new PhoneFinderStatus
@@ -186,7 +212,12 @@ public sealed class PhoneFinderController : IDisposable
                 Lat = lat,
                 Lng = lng,
                 AccuracyM = acc,
+                Provider = provider,
+                LocationTimestampMs = locTs,
                 UpdatedAtMs = updated,
+                LockMessageActive = lockActive,
+                LockMessageText = lockText,
+                LockMessagePhone = lockPhone,
                 LastError = lastErr,
                 FinderUrl = GetEffectiveFinderUrl()
             };

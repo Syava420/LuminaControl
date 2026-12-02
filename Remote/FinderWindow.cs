@@ -34,6 +34,10 @@ public sealed class FinderWindow : Window
     private Button _ringBtn = null!;
     private Button _stopBtn = null!;
     private Button _openMapBtn = null!;
+    private TextBox _msgInput = null!;
+    private TextBox _phoneInput = null!;
+    private TextBlock _msgStateLabel = null!;
+    private Button _clearMsgBtn = null!;
     private double _lastLat;
     private double _lastLng;
     private bool _hasCoords;
@@ -399,6 +403,114 @@ public sealed class FinderWindow : Window
         locCard.Child = locStack;
         _consolePanel.Children.Add(locCard);
 
+        // Lock-screen message card
+        var msgCard = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1A, 0x22)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x28, 0x2F, 0x3D)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 10, 14, 12),
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        var msgStack = new StackPanel();
+        var msgHead = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        msgHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        msgHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        msgHead.Children.Add(new TextBlock
+        {
+            Text = "Сообщение на экран блокировки",
+            Foreground = Styles.BrushText,
+            FontFamily = Styles.MainFont,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold
+        });
+        _msgStateLabel = new TextBlock
+        {
+            Text = "Скрыто",
+            Foreground = Styles.BrushTextMuted,
+            FontFamily = Styles.MainFont,
+            FontSize = 11
+        };
+        Grid.SetColumn(_msgStateLabel, 1);
+        msgHead.Children.Add(_msgStateLabel);
+        msgStack.Children.Add(msgHead);
+
+        _msgInput = new TextBox
+        {
+            Text = "Телефон потерян. Пожалуйста, позвоните владельцу.",
+            Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x11, 0x17)),
+            Foreground = Styles.BrushText,
+            CaretBrush = Styles.BrushText,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0x35, 0x45)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 6, 9, 6),
+            FontFamily = Styles.MainFont,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            AcceptsReturn = false,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        msgStack.Children.Add(_msgInput);
+
+        _phoneInput = new TextBox
+        {
+            Text = "",
+            ToolTip = "Контактный номер (необязательно)",
+            Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x11, 0x17)),
+            Foreground = Styles.BrushText,
+            CaretBrush = Styles.BrushText,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0x35, 0x45)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 6, 9, 6),
+            FontFamily = Styles.MainFont,
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        msgStack.Children.Add(_phoneInput);
+
+        var msgBtnRow = new Grid();
+        msgBtnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        msgBtnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var sendMsgBtn = new Button
+        {
+            Content = "Показать на экране",
+            Margin = new Thickness(0, 0, 6, 0),
+            Cursor = Cursors.Hand
+        };
+        Styles.StyleActionButton(sendMsgBtn);
+        sendMsgBtn.Background = Styles.BrushAccent;
+        sendMsgBtn.BorderBrush = Styles.BrushAccent;
+        sendMsgBtn.Foreground = Brushes.White;
+        sendMsgBtn.Padding = new Thickness(10, 7, 10, 7);
+        sendMsgBtn.Click += async (_, _) =>
+        {
+            string txt = _msgInput.Text.Trim();
+            if (string.IsNullOrWhiteSpace(txt))
+            {
+                _toastLabel.Text = "Введите текст сообщения";
+                return;
+            }
+            await DispatchAsync("lock_message", txt, _phoneInput.Text.Trim());
+        };
+        msgBtnRow.Children.Add(sendMsgBtn);
+
+        _clearMsgBtn = new Button
+        {
+            Content = "Убрать",
+            Cursor = Cursors.Hand
+        };
+        Styles.StyleActionButton(_clearMsgBtn);
+        _clearMsgBtn.Padding = new Thickness(12, 7, 12, 7);
+        _clearMsgBtn.Click += async (_, _) => await DispatchAsync("lock_message_clear");
+        Grid.SetColumn(_clearMsgBtn, 1);
+        msgBtnRow.Children.Add(_clearMsgBtn);
+
+        msgStack.Children.Add(msgBtnRow);
+        msgCard.Child = msgStack;
+        _consolePanel.Children.Add(msgCard);
+
         _toastLabel = new TextBlock
         {
             Text = "",
@@ -423,10 +535,10 @@ public sealed class FinderWindow : Window
         _togglePairBtn.Content = _showPairEditor ? "Скрыть" : "Сменить код";
     }
 
-    private async Task DispatchAsync(string cmd)
+    private async Task DispatchAsync(string cmd, string? message = null, string? phone = null)
     {
         _toastLabel.Text = "Отправка команды...";
-        var (localSent, cloudSent, err) = await _remote.Finder.SendCommandAsync(cmd);
+        var (localSent, cloudSent, err) = await _remote.Finder.SendCommandAsync(cmd, 5, message, phone);
         if (localSent || cloudSent)
         {
             var via = localSent && cloudSent ? "Wi-Fi + Облако" : (localSent ? "Wi-Fi" : "Облако");
@@ -483,10 +595,19 @@ public sealed class FinderWindow : Window
             _hasCoords = true;
             _lastLat = st.Lat;
             _lastLng = st.Lng;
-            _locLabel.Text = $"GPS: {st.Lat:F6}, {st.Lng:F6} (±{Math.Round(st.AccuracyM)} м)";
+            string prov = string.IsNullOrWhiteSpace(st.Provider) ? "" : $" · {st.Provider}";
+            string locTime = st.LocationTimestampMs > 0
+                ? $" · {DateTimeOffset.FromUnixTimeMilliseconds(st.LocationTimestampMs).ToLocalTime():HH:mm:ss}"
+                : "";
+            _locLabel.Text = $"GPS: {st.Lat:F6}, {st.Lng:F6} (±{Math.Round(st.AccuracyM)} м{prov}{locTime})";
             _locLabel.Foreground = Styles.BrushText;
             _openMapBtn.Visibility = Visibility.Visible;
         }
+
+        _msgStateLabel.Text = st.LockMessageActive ? "Активно на экране" : "Скрыто";
+        _msgStateLabel.Foreground = st.LockMessageActive
+            ? new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC))
+            : Styles.BrushTextMuted;
     }
 
     private static void OpenUrl(string url)

@@ -29,6 +29,11 @@ const statusErr = el('statusErr');
 const cmdToast = el('cmdToast');
 const ringStartBtn = el('ringStartBtn');
 const ringStopBtn = el('ringStopBtn');
+const lockMsgBadge = el('lockMsgBadge');
+const lockMsgInput = el('lockMsgInput');
+const lockPhoneInput = el('lockPhoneInput');
+const lockMsgSendBtn = el('lockMsgSendBtn');
+const lockMsgClearBtn = el('lockMsgClearBtn');
 
 let activeRoomRef = null;
 let currentRoomKey = '';
@@ -197,7 +202,8 @@ function renderSnapshot(data) {
   if (loc && loc.ok) {
     el('locEmpty').hidden = true;
     el('locBody').hidden = false;
-    el('locMeta').textContent = `±${Math.round(loc.accuracyM || 0)} м · ${fmtTime(loc.timestampMs)}`;
+    const provPart = loc.provider ? ` · ${loc.provider}` : '';
+    el('locMeta').textContent = `±${Math.round(loc.accuracyM || 0)} м${provPart} · ${fmtTime(loc.timestampMs)}`;
     const lat = Number(loc.lat).toFixed(6);
     const lng = Number(loc.lng).toFixed(6);
     lastCoordsStr = `${lat}, ${lng}`;
@@ -243,6 +249,16 @@ function renderSnapshot(data) {
   el('mediaEmpty').hidden = hasMedia;
   if (hasMedia) {
     el('mediaMeta').textContent = fmtTime(Math.max(photo?.timestampMs || 0, audio?.timestampMs || 0));
+  }
+
+  const lockMsg = data?.lockMessage || null;
+  const lockActive = Boolean(lockMsg?.active);
+  if (lockMsgBadge) {
+    lockMsgBadge.textContent = lockActive ? 'Активно на экране' : 'Скрыто';
+    lockMsgBadge.dataset.active = lockActive ? 'true' : 'false';
+  }
+  if (lockMsgClearBtn) {
+    lockMsgClearBtn.className = lockActive ? 'btn btn-ok' : 'btn btn-surface';
   }
 }
 
@@ -336,6 +352,21 @@ el('locateBtn').addEventListener('click', (e) => sendCommand('locate', {}, e.cur
 el('photoBackBtn').addEventListener('click', (e) => sendCommand('photo_back', {}, e.currentTarget));
 el('photoFrontBtn').addEventListener('click', (e) => sendCommand('photo_front', {}, e.currentTarget));
 el('audioBtn').addEventListener('click', (e) => sendCommand('audio', { durationSec: 5 }, e.currentTarget));
+
+lockMsgSendBtn?.addEventListener('click', (e) => {
+  const message = (lockMsgInput?.value || '').trim();
+  const phone = (lockPhoneInput?.value || '').trim();
+  if (!message) {
+    setCmdStatus('Введите текст сообщения', 'err');
+    lockMsgInput?.focus();
+    return;
+  }
+  sendCommand('lock_message', { message, phone }, e.currentTarget);
+});
+
+lockMsgClearBtn?.addEventListener('click', (e) => {
+  sendCommand('lock_message_clear', {}, e.currentTarget);
+});
 
 // Auto-connect from URL hash `#k=...` or saved device without prompting again.
 const hashMatch = location.hash.match(/k=([^&]+)/);

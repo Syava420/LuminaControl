@@ -225,10 +225,17 @@ public sealed partial class RemoteServer : IDisposable
         BroadcastEvent("state", BuildState());
     }
 
-    public bool SendFindPhoneCommand(string cmd, string cmdId, int durationSec = 5)
+    public bool SendFindPhoneCommand(string cmd, string cmdId, int durationSec = 5, string? message = null, string? phone = null)
     {
         if (_clients.IsEmpty) return false;
-        BroadcastEvent("find_phone", new { cmd, cmdId, durationSec });
+        BroadcastEvent("find_phone", new
+        {
+            cmd,
+            cmdId,
+            durationSec,
+            message = message ?? "",
+            phone = phone ?? ""
+        });
         return true;
     }
 

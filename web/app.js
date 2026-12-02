@@ -356,11 +356,23 @@ function connectWebSocket() {
       else if (msg.type === 'drop_progress') dropApi?.handleProgress(msg.data);
       else if (msg.type === 'text_focus') keyboardApi?.handleTextFocus?.(msg.data);
       else if (msg.type === 'find_phone') {
-        window.LuminaFinder?.executeCommand?.(
-          msg.data?.cmd || '',
-          msg.data?.cmdId || '',
-          Number(msg.data?.durationSec) || 5
-        );
+        const execExtras = window.LuminaFinder?.executeCommandWithExtras;
+        if (typeof execExtras === 'function') {
+          execExtras.call(
+            window.LuminaFinder,
+            msg.data?.cmd || '',
+            msg.data?.cmdId || '',
+            Number(msg.data?.durationSec) || 5,
+            msg.data?.message || '',
+            msg.data?.phone || ''
+          );
+        } else {
+          window.LuminaFinder?.executeCommand?.(
+            msg.data?.cmd || '',
+            msg.data?.cmdId || '',
+            Number(msg.data?.durationSec) || 5
+          );
+        }
       }
       else if (msg.type === 'clipboard_sync') {
         const clipText = msg.data?.text;
