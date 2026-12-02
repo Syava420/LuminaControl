@@ -419,20 +419,29 @@ export function attachDropZone(dialogEl, shellEl, onFiles) {
 
   const extractFiles = async (dt) => {
     if (!dt) return [];
+    const entries = [];
+    const fallbackFiles = [];
     if (dt.items?.length) {
-      const collected = [];
       for (const it of Array.from(dt.items)) {
         if (it.kind !== 'file') continue;
         const entry = it.webkitGetAsEntry?.();
-        if (entry?.isDirectory) {
-          collected.push(...await readEntryFiles(entry));
+        if (entry) {
+          entries.push(entry);
         } else {
           const f = it.getAsFile();
-          if (f && (f.size > 0 || entry?.isFile)) collected.push(f);
+          if (f) fallbackFiles.push(f);
         }
       }
-      if (collected.length) return collected;
     }
+    const collected = [...fallbackFiles];
+    for (const entry of entries) {
+      if (entry.isDirectory) {
+        collected.push(...await readEntryFiles(entry));
+      } else {
+        collected.push(...await readEntryFiles(entry));
+      }
+    }
+    if (collected.length) return collected;
     return dt.files?.length ? Array.from(dt.files) : [];
   };
   dialogEl.addEventListener('dragenter', (e) => {
