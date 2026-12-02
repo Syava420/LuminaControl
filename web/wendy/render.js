@@ -21,6 +21,22 @@ export function formatBytes(n) {
   return `${(num / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
 }
 
+function formatSpeed(bps) {
+  const n = Number(bps || 0);
+  if (!Number.isFinite(n) || n < 512) return '';
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} КБ/с`;
+  return `${(n / (1024 * 1024)).toFixed(1)} МБ/с`;
+}
+
+function formatEta(seconds) {
+  const s = Math.ceil(Number(seconds || 0));
+  if (!Number.isFinite(s) || s <= 0) return '';
+  if (s < 60) return `~${s} сек`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem > 0 && m < 10 ? `~${m} мин ${rem} с` : `~${m} мин`;
+}
+
 function formatTime(ms) {
   const d = new Date(Number(ms || Date.now()));
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -58,6 +74,8 @@ function wireLongPress(el, msg, ctxMenu) {
 export function createWendyRenderers({ els, adapter, ctxMenu, isMobile, onOpenViewer }) {
   let lastRenderSig = '';
   let activeTransferId = '';
+  let searchQuery = '';
+  let xferTrack = { id: '', stage: '', lastBytes: 0, lastAt: 0, speedBps: 0 };
 
   function renderConnections(state) {
     const peers = Array.isArray(state.peers) ? state.peers : [];
@@ -116,12 +134,46 @@ export function createWendyRenderers({ els, adapter, ctxMenu, isMobile, onOpenVi
     }));
   }
 
-  function updateBusySubText(m) {
+  function updateSpeedSample(activeMsg) {
+    if (!activeMsg) {
+      xferTrack = { id: '', stage: '', lastBytes: 0, lastAt: 0, speedBps: 0 };
+      return 0;
+    }
+    const loaded = Number(activeMsg.loadedBytes || 0);
+    const stage = String(activeMsg.stageText || '');
+    const now = performance.now();
+    if (xferTrack.id !== activeMsg.id || xferTrack.stage !== stage || loaded < xferTrack.lastBytes) {
+      xferTrack = { id: activeMsg.id, stage, lastBytes: loaded, lastAt: now, speedBps: 0 };
+      return 0;
+    }
+    const dtMs = now - xferTrack.lastAt;
+    if (dtMs >= 250 && loaded > xferTrack.lastBytes) {
+      const inst = ((loaded - xferTrack.lastBytes) * 1000) / dtMs;
+      xferTrack.speedBps = xferTrack.speedBps > 0 ? (xferTrack.speedBps * 0.6 + inst * 0.4) : inst;
+      xferTrack.lastBytes = loaded;
+      xferTrack.lastAt = now;
+    } else if (dtMs >= 2500 && loaded === xferTrack.lastBytes) {
+      xferTrack.speedBps = 0;
+    }
+    return stage ? 0 : xferTrack.speedBps;
+  }
+
+  function updateBusySubText(m, speedBps = 0) {
     const sizeTxt = formatBytes(m.size);
     const loadedTxt = m.loadedBytes > 0 ? formatBytes(m.loadedBytes) : '';
     const progressLine = loadedTxt && sizeTxt ? `${loadedTxt} / ${sizeTxt}` : sizeTxt;
     const stagePrefix = m.stageText ? `${m.stageText} · ` : '';
-    return `${stagePrefix}${[progressLine, `${m.progress || 0}%`, 'отменить'].filter(Boolean).join(' · ')}`;
+    const speedTxt = formatSpeed(speedBps);
+    const etaSec = speedBps > 1024 && m.size > (m.loadedBytes || 0)
+      ? (m.size - (m.loadedBytes || 0)) / speedBps : 0;
+    const etaTxt = formatEta(etaSec);
+    return `${stagePrefix}${[progressLine, `${m.progress || 0}%`, speedTxt, etaTxt, 'отменить'].filter(Boolean).join(' · ')}`;
+  }
+
+  function matchesSearch(m, q) {
+    if (!q) return true;
+    const hay = `${m.filename || ''}\n${m.text || ''}\n${m.sender || ''}`.toLowerCase();
+    return hay.includes(q);
   }
 
   function renderRoom(state) {
@@ -153,9 +205,10 @@ export function createWendyRenderers({ els, adapter, ctxMenu, isMobile, onOpenVi
     }
 
     if (!els.roomMsgs) return;
-    const list = Array.isArray(state.messages) ? state.messages : [];
-    const activeMsg = list.find((m) => m.status === 'uploading' || m.status === 'downloading') || null;
+    const rawList = Array.isArray(state.messages) ? state.messages : [];
+    const activeMsg = rawList.find((m) => m.status === 'uploading' || m.status === 'downloading') || null;
     activeTransferId = activeMsg?.id || '';
+    const liveSpeedBps = updateSpeedSample(activeMsg);
     if (els.xferBar) {
       if (activeMsg) {
         els.xferBar.hidden = false;
@@ -163,36 +216,51 @@ export function createWendyRenderers({ els, adapter, ctxMenu, isMobile, onOpenVi
         const sizeTxt = formatBytes(activeMsg.size);
         const loadedTxt = activeMsg.loadedBytes > 0 ? formatBytes(activeMsg.loadedBytes) : '';
         const spanTxt = loadedTxt && sizeTxt ? `${loadedTxt} / ${sizeTxt}` : sizeTxt;
+        const speedTxt = formatSpeed(liveSpeedBps);
+        const etaSec = liveSpeedBps > 1024 && activeMsg.size > (activeMsg.loadedBytes || 0)
+          ? (activeMsg.size - (activeMsg.loadedBytes || 0)) / liveSpeedBps : 0;
+        const etaTxt = formatEta(etaSec);
         if (els.xferName) {
           const actionLabel = activeMsg.stageText || (activeMsg.status === 'uploading' ? 'Отправка' : 'Загрузка');
           els.xferName.textContent = `${actionLabel}: ${activeMsg.filename || 'файл'}`;
         }
-        if (els.xferSub) els.xferSub.textContent = [spanTxt, `${pct}%`].filter(Boolean).join(' · ');
+        if (els.xferSub) els.xferSub.textContent = [spanTxt, `${pct}%`, speedTxt, etaTxt].filter(Boolean).join(' · ');
         if (els.xferFill) els.xferFill.style.width = `${pct}%`;
       } else {
         els.xferBar.hidden = true;
       }
     }
 
+    const q = searchQuery.trim().toLowerCase();
+    const list = q ? rawList.filter((m) => matchesSearch(m, q)) : rawList;
+    if (els.roomSearchCount) {
+      els.roomSearchCount.textContent = q ? `${list.length} / ${rawList.length}` : '';
+    }
+
     if (!list.length) {
-      lastRenderSig = 'empty';
+      const emptyKey = q ? `empty:${q}` : 'empty';
+      if (lastRenderSig === emptyKey) return;
+      lastRenderSig = emptyKey;
       const empty = document.createElement('div');
       empty.className = 'wendy-empty-chat';
-      empty.textContent = state.status === 'connecting'
-        ? 'Подключаемся к комнате WendyDrop…'
-        : 'Комната открыта. Можно писать текст и отправлять файлы любого формата через кнопку скрепки слева.';
+      empty.textContent = q
+        ? 'Ничего не найдено по этому запросу.'
+        : (state.status === 'connecting'
+          ? 'Подключаемся к комнате WendyDrop…'
+          : 'Комната открыта. Можно писать текст и отправлять файлы любого формата через кнопку скрепки слева.');
       els.roomMsgs.replaceChildren(empty);
       return;
     }
 
-    const sig = list.map((m) => `${m.id}|${m.status}|${m.downloaded ? 1 : 0}|${m.filename || ''}|${m.url || ''}|${m.text || ''}`).join('\n');
+    const sig = `${q}\n` + list.map((m) => `${m.id}|${m.status}|${m.downloaded ? 1 : 0}|${m.filename || ''}|${m.url || ''}|${m.text || ''}`).join('\n');
     if (sig === lastRenderSig) {
       for (const m of list) {
         if (m.status !== 'uploading' && m.status !== 'downloading') continue;
         const rowEl = els.roomMsgs.querySelector(`[data-msg-id="${CSS.escape(m.id)}"]`);
         if (!rowEl) continue;
         const subEl = rowEl.querySelector('.wendy-tg-sub');
-        if (subEl) subEl.textContent = updateBusySubText(m);
+        const speedForRow = m.id === activeMsg?.id ? liveSpeedBps : 0;
+        if (subEl) subEl.textContent = updateBusySubText(m, speedForRow);
         const circleEl = rowEl.querySelector('.wendy-tg-circle');
         if (circleEl) circleEl.replaceChildren(createProgressRingEl(m.progress, '✕'));
       }
@@ -333,6 +401,7 @@ export function createWendyRenderers({ els, adapter, ctxMenu, isMobile, onOpenVi
   return {
     renderConnections,
     renderRoom,
+    setSearchQuery: (q) => { searchQuery = String(q || ''); },
     getActiveTransferId: () => activeTransferId
   };
 }

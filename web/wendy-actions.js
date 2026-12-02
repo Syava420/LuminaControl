@@ -128,6 +128,10 @@ export function createSvgIcon(kind, size = 18) {
       add('path', { d: 'M18 8a6 6 0 0 0-9.33-5' });
       add('line', { x1: '1', y1: '1', x2: '23', y2: '23' });
       break;
+    case 'search':
+      add('circle', { cx: '11', cy: '11', r: '7' });
+      add('path', { d: 'm20 20-3.5-3.5' });
+      break;
   }
   return svg;
 }

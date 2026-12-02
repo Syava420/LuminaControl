@@ -256,52 +256,79 @@ public sealed partial class WendyPcBridge
 
         try
         {
-            var progressStream = new ProgressReadStream(source, sizeBytes, (pct, loaded) =>
+            const int maxAttempts = 3;
+            for (int attempt = 1; ; attempt++)
             {
-                if (msg.progress != pct || Math.Abs(loaded - msg.loadedBytes) >= 128 * 1024)
+                try
                 {
-                    msg.progress = pct;
-                    msg.loadedBytes = loaded;
+                    if (attempt > 1)
+                    {
+                        msg.stageText = $"Повтор {attempt - 1}/2";
+                        msg.progress = 0;
+                        msg.loadedBytes = 0;
+                        NotifyChanged();
+                        await Task.Delay(1200 * (attempt - 1), cts.Token).ConfigureAwait(false);
+                        if (source.CanSeek) source.Position = 0;
+                        msg.stageText = "";
+                    }
+
+                    var progressStream = new ProgressReadStream(source, sizeBytes, (pct, loaded) =>
+                    {
+                        if (msg.progress != pct || Math.Abs(loaded - msg.loadedBytes) >= 128 * 1024)
+                        {
+                            msg.progress = pct;
+                            msg.loadedBytes = loaded;
+                            NotifyChanged();
+                        }
+                    });
+                    var streamContent = new StreamContent(progressStream, 65536);
+                    streamContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                    if (sizeBytes >= 0) streamContent.Headers.ContentLength = sizeBytes;
+
+                    using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/upload?filename={Uri.EscapeDataString(safeName)}");
+                    req.Headers.Add("X-Filename", Uri.EscapeDataString(safeName));
+                    req.Headers.Add("X-Sender", Uri.EscapeDataString(_nickname));
+                    req.Headers.Add("X-Message-Id", id);
+                    req.Content = streamContent;
+
+                    using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+                    string body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}");
+
+                    string finalUrl = $"{baseUrl}/files/{Uri.EscapeDataString(safeName)}";
+                    long finalSize = Math.Max(0, sizeBytes);
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(body);
+                        if (doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(u.GetString()))
+                            finalUrl = u.GetString()!;
+                        if (doc.RootElement.TryGetProperty("filename", out var fn) && fn.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(fn.GetString()))
+                            safeName = fn.GetString()!;
+                        if (doc.RootElement.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long sv) && sv > 0)
+                            finalSize = sv;
+                    }
+                    catch { }
+
+                    msg.stageText = "";
+                    msg.filename = safeName;
+                    msg.size = finalSize;
+                    msg.loadedBytes = finalSize;
+                    msg.url = finalUrl;
+                    msg.status = "done";
+                    msg.progress = 100;
+                    UpsertAndSave(msg);
                     NotifyChanged();
+                    return (true, null);
                 }
-            });
-            var streamContent = new StreamContent(progressStream, 65536);
-            streamContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-            if (sizeBytes >= 0) streamContent.Headers.ContentLength = sizeBytes;
-
-            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/upload?filename={Uri.EscapeDataString(safeName)}");
-            req.Headers.Add("X-Filename", Uri.EscapeDataString(safeName));
-            req.Headers.Add("X-Sender", Uri.EscapeDataString(_nickname));
-            req.Headers.Add("X-Message-Id", id);
-            req.Content = streamContent;
-
-            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-            string body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}");
-
-            string finalUrl = $"{baseUrl}/files/{Uri.EscapeDataString(safeName)}";
-            long finalSize = Math.Max(0, sizeBytes);
-            try
-            {
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(u.GetString()))
-                    finalUrl = u.GetString()!;
-                if (doc.RootElement.TryGetProperty("filename", out var fn) && fn.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(fn.GetString()))
-                    safeName = fn.GetString()!;
-                if (doc.RootElement.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long sv) && sv > 0)
-                    finalSize = sv;
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch when (!cts.Token.IsCancellationRequested && !_batchCancelRequested && source.CanSeek && attempt < maxAttempts)
+                {
+                    // Transient LAN/Wi-Fi blip: seek back to start and retry cleanly.
+                }
             }
-            catch { }
-
-            msg.filename = safeName;
-            msg.size = finalSize;
-            msg.loadedBytes = finalSize;
-            msg.url = finalUrl;
-            msg.status = "done";
-            msg.progress = 100;
-            UpsertAndSave(msg);
-            NotifyChanged();
-            return (true, null);
         }
         catch (OperationCanceledException)
         {
@@ -314,6 +341,7 @@ public sealed partial class WendyPcBridge
         }
         catch (Exception ex)
         {
+            msg.stageText = "";
             msg.status = "error";
             _error = $"Не удалось отправить {safeName}: {ex.Message}";
             UpsertAndSave(msg);

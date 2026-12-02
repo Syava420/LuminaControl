@@ -905,6 +905,16 @@ window.addEventListener('lumina-clipboard-out', (ev) => {
   }
 });
 
+window.addEventListener('lumina-open-drop-chat', (ev) => {
+  activateTab('drop');
+  if (ev?.detail?.wendy) {
+    const dlg = document.getElementById('wendyRoomDialog');
+    if (dlg && !dlg.open) dlg.showModal();
+  } else if (ev?.detail?.refresh) {
+    refreshHttpState();
+  }
+});
+
 refreshHttpState();
 connectWebSocket();
 setTimeout(() => devicesApi?.refreshSilent(), 250);

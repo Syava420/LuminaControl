@@ -22,6 +22,11 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
   const dropPeerName = document.getElementById('dropPeerName');
   const dropChatSub = document.getElementById('dropChatSub');
   const dropQrBtn = document.getElementById('dropQrBtn');
+  const dropSearchBtn = document.getElementById('dropSearchBtn');
+  const dropSearchBar = document.getElementById('dropSearchBar');
+  const dropSearchInput = document.getElementById('dropSearchInput');
+  const dropSearchCount = document.getElementById('dropSearchCount');
+  const dropSearchCloseBtn = document.getElementById('dropSearchCloseBtn');
   const dropChatScroll = document.getElementById('dropChatScroll');
   const dropChatList = document.getElementById('dropChatList');
   const dropChatBottomAnchor = document.getElementById('dropChatBottomAnchor');
@@ -133,10 +138,46 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
     chatListEl: dropChatList,
     bottomAnchorEl: dropChatBottomAnchor,
     scrollDownBtn: dropScrollDownBtn,
+    searchCountEl: dropSearchCount,
     getMyDeviceName: () => myDeviceName,
     overlays,
     onCancelUpload: cancelUploadJob,
     onRetryUpload: retryUploadJob
+  });
+
+  function toggleDropSearch(forceOpen) {
+    if (!dropSearchBar) return;
+    const willOpen = typeof forceOpen === 'boolean' ? forceOpen : dropSearchBar.hidden;
+    dropSearchBar.hidden = !willOpen;
+    dropSearchBtn?.classList.toggle('is-active', willOpen);
+    if (willOpen) {
+      dropSearchInput?.focus();
+      dropSearchInput?.select();
+    } else {
+      if (dropSearchInput) dropSearchInput.value = '';
+      renderer.setSearchQuery('');
+      renderNow();
+    }
+  }
+
+  dropSearchBtn?.addEventListener('click', () => { haptic?.(); toggleDropSearch(); });
+  dropSearchCloseBtn?.addEventListener('click', () => toggleDropSearch(false));
+  dropSearchInput?.addEventListener('input', () => {
+    renderer.setSearchQuery(dropSearchInput.value);
+    renderNow();
+  });
+  dropSearchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); toggleDropSearch(false); }
+  });
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      const panelDrop = document.getElementById('panel-drop');
+      const wendyDlg = document.getElementById('wendyRoomDialog');
+      if (panelDrop && !panelDrop.hidden && !wendyDlg?.open) {
+        e.preventDefault();
+        toggleDropSearch(true);
+      }
+    }
   });
 
   function renderNow() {
@@ -161,7 +202,7 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
     if (dropAvatarEl) dropAvatarEl.textContent = 'LD';
     if (!dropChatSub) return;
 
-    const active = pendingJobs.filter((j) => j.status === 'uploading' || j.status === 'queued');
+    const active = pendingJobs.filter((j) => j.status === 'uploading' || j.status === 'queued' || j.status === 'waiting_retry');
     if (active.length > 0) {
       const totalSpeed = active.reduce((acc, j) => acc + (j.speedBps || 0), 0);
       const speedText = totalSpeed >= 1024 * 1024
@@ -274,6 +315,30 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
       scheduleProgressRender();
     });
 
+    const scheduleRetryOrFail = (reasonText, isTransient) => {
+      activeWorkerCount = Math.max(0, activeWorkerCount - 1);
+      job.xhr = null;
+      job.speedBps = 0;
+      if (!job.canceled && isTransient && (job.retryCount || 0) < 2) {
+        job.retryCount = (job.retryCount || 0) + 1;
+        job.status = 'waiting_retry';
+        job.errorText = `Сбой сети · повтор ${job.retryCount}/2…`;
+        renderNow();
+        job.retryTimer = setTimeout(() => {
+          job.retryTimer = null;
+          if (job.canceled) return;
+          job.status = 'queued';
+          renderNow();
+          startNextUploads();
+        }, 1200 * job.retryCount);
+        return;
+      }
+      job.status = 'error';
+      job.errorText = reasonText;
+      startNextUploads();
+      renderNow();
+    };
+
     const finishWorker = () => {
       activeWorkerCount = Math.max(0, activeWorkerCount - 1);
       job.xhr = null;
@@ -290,24 +355,18 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
         finishWorker();
         renderNow();
       } else {
-        job.status = 'error';
-        job.speedBps = 0;
         let reason = '';
         try { reason = JSON.parse(xhr.responseText || '{}')?.error || ''; } catch {}
-        job.errorText = xhr.status === 413
+        const msg = xhr.status === 413
           ? 'Файл превышает лимит сервера'
           : (reason ? `Ошибка: ${reason}` : `Ошибка HTTP ${xhr.status}`);
-        finishWorker();
-        renderNow();
+        const isTransient = xhr.status === 502 || xhr.status === 503 || xhr.status === 504;
+        scheduleRetryOrFail(msg, isTransient);
       }
     });
 
     xhr.addEventListener('error', () => {
-      job.status = 'error';
-      job.speedBps = 0;
-      job.errorText = 'Сбой сети при отправке';
-      finishWorker();
-      renderNow();
+      scheduleRetryOrFail('Сбой сети при отправке', true);
     });
 
     xhr.addEventListener('abort', () => {
@@ -329,6 +388,7 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
       pendingJobs.push({
         queueId: `q_${baseMs}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
         file, total: file.size || 0, loaded: 0, speedBps: 0, status: 'queued',
+        retryCount: 0, retryTimer: null, canceled: false,
         createdUnixMs: baseMs + idx, batchId, xhr: null
       });
     });
@@ -341,6 +401,11 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
   function cancelUploadJob(queueId) {
     const job = pendingJobs.find((j) => j.queueId === queueId);
     if (!job) return;
+    job.canceled = true;
+    if (job.retryTimer) {
+      clearTimeout(job.retryTimer);
+      job.retryTimer = null;
+    }
     if (job.xhr) { job.xhr.abort(); return; }
     pendingJobs = pendingJobs.filter((j) => j.queueId !== queueId);
     renderNow();
@@ -349,6 +414,8 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
   function retryUploadJob(queueId) {
     const job = pendingJobs.find((j) => j.queueId === queueId);
     if (!job || job.status !== 'error') return;
+    job.canceled = false;
+    job.retryCount = 0;
     job.status = 'queued';
     renderNow();
     startNextUploads();

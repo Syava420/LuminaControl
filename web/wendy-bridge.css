@@ -298,11 +298,19 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 6px;
+  align-items: center;
   padding: 8px 12px;
   background: #12161f;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .wendy-nick-bar[hidden] { display: none; }
+.wendy-search-count {
+  font-size: 11.5px;
+  color: rgba(212, 219, 232, 0.65);
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+  white-space: nowrap;
+}
 
 .wendy-room-list {
   flex: 1 1 auto;

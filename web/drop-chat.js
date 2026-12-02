@@ -105,6 +105,7 @@ export function createChatRenderer({
   chatListEl,
   bottomAnchorEl,
   scrollDownBtn,
+  searchCountEl,
   getMyDeviceName,
   overlays,
   onCancelUpload,
@@ -112,6 +113,7 @@ export function createChatRenderer({
 }) {
   let isNearBottom = true;
   let hasDoneInitialScroll = false;
+  let searchQuery = '';
   const audioController = createAudioPlayerController({
     buildStreamUrl: overlays.buildDownloadUrl,
     formatBytes
@@ -412,7 +414,7 @@ export function createChatRenderer({
     const speedTxt = job.speedBps > 0 ? ` · ${formatSpeed(job.speedBps)}` : '';
     const sub = document.createElement('div');
     sub.className = 'chat-file-size';
-    if (job.status === 'error') sub.textContent = job.errorText || 'Ошибка загрузки';
+    if (job.status === 'error' || job.status === 'waiting_retry') sub.textContent = job.errorText || 'Ошибка загрузки';
     else if (job.status === 'queued') sub.textContent = `В очереди · ${formatBytes(job.total)}`;
     else sub.textContent = `${pct}% · ${formatBytes(job.loaded)} / ${formatBytes(job.total)}${speedTxt}`;
 
@@ -467,25 +469,42 @@ export function createChatRenderer({
       : g);
   }
 
+  function matchesQuery(obj, q) {
+    if (!q) return true;
+    const hay = `${obj?.fileName || obj?.file?.name || ''}\n${obj?.text || ''}\n${obj?.sender || ''}`.toLowerCase();
+    return hay.includes(q);
+  }
+
   function render(items, pendingJobs) {
     if (!chatListEl) return;
-    const chronological = Array.isArray(items) ? [...items].reverse() : [];
+    const allChronological = Array.isArray(items) ? [...items].reverse() : [];
+    const q = searchQuery.trim().toLowerCase();
+    const chronological = q ? allChronological.filter((it) => matchesQuery(it, q)) : allChronological;
     overlays.setGallery(chronological.filter(isImageItem));
-    audioController.pruneDeleted(chronological);
+    audioController.pruneDeleted(allChronological);
 
     const groups = groupTimelineEntries(chronological);
-    const uploads = (pendingJobs || []).map((job) => ({
+    const allJobs = pendingJobs || [];
+    const filteredJobs = q ? allJobs.filter((j) => matchesQuery(j, q)) : allJobs;
+    const uploads = filteredJobs.map((job) => ({
       type: 'upload',
       sender: getMyDeviceName(),
       job,
       createdUnixMs: job.createdUnixMs || Date.now()
     }));
     const entries = [...groups, ...uploads];
+    if (searchCountEl) {
+      const total = allChronological.length + allJobs.length;
+      const found = chronological.length + filteredJobs.length;
+      searchCountEl.textContent = q ? `${found} / ${total}` : '';
+    }
 
     if (entries.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'chat-empty-state';
-      empty.textContent = 'Отправь файл, фото, ссылку или текст — всё сразу появится здесь на всех твоих устройствах.';
+      empty.textContent = q
+        ? 'Ничего не найдено по этому запросу.'
+        : 'Отправь файл, фото, ссылку или текст — всё сразу появится здесь на всех твоих устройствах.';
       chatListEl.replaceChildren(empty);
       return;
     }
@@ -547,5 +566,9 @@ export function createChatRenderer({
     }
   }
 
-  return { render, scrollToBottom };
+  return {
+    render,
+    scrollToBottom,
+    setSearchQuery: (q) => { searchQuery = String(q || ''); }
+  };
 }

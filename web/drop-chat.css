@@ -108,6 +108,46 @@
     z-index: 12;
   }
 
+  .chat-search-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: rgba(18, 24, 34, 0.96);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    flex-shrink: 0;
+    z-index: 11;
+  }
+  .chat-search-bar[hidden] { display: none; }
+  .chat-search-input {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    block-size: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: #0d1118;
+    color: #f1f5f9;
+    font-size: 13.5px;
+  }
+  .chat-search-input::placeholder { color: rgba(212, 219, 232, 0.5); }
+  .chat-search-count {
+    font-size: 11.5px;
+    color: rgba(212, 219, 232, 0.65);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .chat-search-close {
+    inline-size: 30px;
+    block-size: 30px;
+    min-block-size: 0;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+    cursor: pointer;
+  }
+
   .chat-head-peer {
     display: flex;
     align-items: center;

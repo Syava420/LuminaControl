@@ -77,11 +77,17 @@ import { createWendyRenderers } from '/wendy/render.js';
           </div>
         </div>
         <div class="wendy-room-actions">
+          <button id="wendyRoomSearchBtn" type="button" class="wendy-circle-btn" title="Поиск по чату (Ctrl+F)" aria-label="Поиск"></button>
           <button id="wendyRoomSoundBtn" type="button" class="wendy-circle-btn" title="Уведомления и звук" aria-label="Звук уведомлений"></button>
           <button id="wendyRoomNickBtn" type="button" class="wendy-circle-btn" title="Сменить свой ник" aria-label="Сменить ник"></button>
           <button id="wendyRoomClearBtn" type="button" class="wendy-circle-btn" title="Очистить историю чата" aria-label="Очистить историю"></button>
           <button id="wendyRoomDisconnectBtn" type="button" class="btn btn-danger wendy-leave-btn">Выйти</button>
         </div>
+      </div>
+      <div id="wendyRoomSearchBar" class="wendy-nick-bar" hidden>
+        <input id="wendyRoomSearchInput" class="wendy-pin-input" type="search" autocomplete="off" placeholder="Поиск по файлам и сообщениям..." aria-label="Поиск в WendyDrop">
+        <span id="wendyRoomSearchCount" class="wendy-search-count"></span>
+        <button id="wendyRoomSearchClearBtn" type="button" class="btn btn-subtle btn-compact" aria-label="Закрыть поиск">✕</button>
       </div>
       <div id="wendyRoomNickBar" class="wendy-nick-bar" hidden>
         <input id="wendyRoomNickInput" class="wendy-pin-input" type="text" maxlength="24" placeholder="Твой ник" aria-label="Твой ник в комнате WendyDrop">
@@ -148,6 +154,11 @@ import { createWendyRenderers } from '/wendy/render.js';
     xferSub: $('wendyXferSub'),
     xferFill: $('wendyXferFill'),
     xferCancelBtn: $('wendyXferCancelBtn'),
+    roomSearchBtn: $('wendyRoomSearchBtn'),
+    roomSearchBar: $('wendyRoomSearchBar'),
+    roomSearchInput: $('wendyRoomSearchInput'),
+    roomSearchCount: $('wendyRoomSearchCount'),
+    roomSearchClearBtn: $('wendyRoomSearchClearBtn'),
     roomSoundBtn: $('wendyRoomSoundBtn'),
     roomNickBtn: $('wendyRoomNickBtn'),
     roomNickBar: $('wendyRoomNickBar'),
@@ -169,6 +180,7 @@ import { createWendyRenderers } from '/wendy/render.js';
   };
 
   els.roomBackBtn?.replaceChildren(createSvgIcon('back', 18));
+  els.roomSearchBtn?.replaceChildren(createSvgIcon('search', 16));
   els.roomSoundBtn?.replaceChildren(createSvgIcon('bell', 16));
   els.roomNickBtn?.replaceChildren(createSvgIcon('edit', 16));
   els.roomClearBtn?.replaceChildren(createSvgIcon('trash', 16));
@@ -282,6 +294,41 @@ import { createWendyRenderers } from '/wendy/render.js';
   els.roomNickSave?.addEventListener('click', () => { saveNickValue(els.roomNickInput?.value); if (els.roomNickBar) els.roomNickBar.hidden = true; });
   els.roomNickCancel?.addEventListener('click', () => { if (els.roomNickBar) els.roomNickBar.hidden = true; });
 
+  function toggleRoomSearch(forceOpen) {
+    if (!els.roomSearchBar) return;
+    const willOpen = typeof forceOpen === 'boolean' ? forceOpen : els.roomSearchBar.hidden;
+    els.roomSearchBar.hidden = !willOpen;
+    els.roomSearchBtn?.classList.toggle('is-accent', willOpen);
+    if (willOpen) {
+      if (els.roomNickBar) els.roomNickBar.hidden = true;
+      els.roomSearchInput?.focus();
+      els.roomSearchInput?.select();
+    } else {
+      if (els.roomSearchInput) els.roomSearchInput.value = '';
+      renderers.setSearchQuery('');
+      renderAll();
+    }
+  }
+
+  els.roomSearchBtn?.addEventListener('click', () => toggleRoomSearch());
+  els.roomSearchClearBtn?.addEventListener('click', () => toggleRoomSearch(false));
+  els.roomSearchInput?.addEventListener('input', () => {
+    renderers.setSearchQuery(els.roomSearchInput.value);
+    renderAll();
+  });
+  els.roomSearchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      toggleRoomSearch(false);
+    }
+  });
+  roomDialog.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      toggleRoomSearch(true);
+    }
+  });
+
   els.pinForm?.addEventListener('submit', (e) => {
     e.preventDefault();
     const pin = (els.pinInput?.value || '').trim();
@@ -327,38 +374,48 @@ import { createWendyRenderers } from '/wendy/render.js';
       els.roomErrBanner.textContent = '';
     }
     const prevSub = els.roomSub?.textContent || '';
+    const maxAttempts = 3;
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      if (els.roomSub) {
-        els.roomSub.textContent = files.length > 1
-          ? `отправка ${i + 1}/${files.length}: ${file.name}…`
-          : `отправка: ${file.name}…`;
-      }
-      try {
-        const res = await fetch(`/api/wendy/upload${adapter.authQuery()}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-Filename': encodeURIComponent(file.name || 'file.bin')
-          },
-          body: file
-        });
-        if (!res.ok) {
+      let sentOk = false;
+      let lastError = '';
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (els.roomSub) {
+          const retryNote = attempt > 1 ? ` (повтор ${attempt - 1}/2)` : '';
+          els.roomSub.textContent = files.length > 1
+            ? `отправка ${i + 1}/${files.length}: ${file.name}${retryNote}…`
+            : `отправка: ${file.name}${retryNote}…`;
+        }
+        try {
+          const res = await fetch(`/api/wendy/upload${adapter.authQuery()}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'X-Filename': encodeURIComponent(file.name || 'file.bin')
+            },
+            body: file
+          });
+          if (res.ok) {
+            sentOk = true;
+            break;
+          }
           let detail = `HTTP ${res.status}`;
           try {
             const j = await res.json();
             if (j?.error) detail = `${detail} (${j.error})`;
           } catch {}
-          if (els.roomErrBanner) {
-            els.roomErrBanner.hidden = false;
-            els.roomErrBanner.textContent = `Не удалось отправить ${file.name}: ${detail}`;
-          }
+          lastError = `Не удалось отправить ${file.name}: ${detail}`;
+          const isTransient = res.status === 502 || res.status === 503 || res.status === 504;
+          if (!isTransient || attempt === maxAttempts) break;
+        } catch (err) {
+          lastError = `Ошибка отправки ${file.name}: ${err?.message || 'сбой сети'}`;
+          if (attempt === maxAttempts) break;
         }
-      } catch (err) {
-        if (els.roomErrBanner) {
-          els.roomErrBanner.hidden = false;
-          els.roomErrBanner.textContent = `Ошибка отправки ${file.name}: ${err?.message || 'сбой сети'}`;
-        }
+        await new Promise((r) => setTimeout(r, 1200 * attempt));
+      }
+      if (!sentOk && els.roomErrBanner && lastError) {
+        els.roomErrBanner.hidden = false;
+        els.roomErrBanner.textContent = lastError;
       }
       await adapter.refreshState();
     }
