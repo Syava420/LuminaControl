@@ -203,6 +203,7 @@ function reasonLabel(reason) {
     screen: 'Экран',
     reply: 'Ответ',
     stream: 'Поток',
+    wallpaper: 'Обои',
     manual: 'Вручную'
   };
   return map[reason] || 'Событие';
@@ -599,6 +600,10 @@ autoCaptureBtn?.addEventListener('click', (e) => {
 });
 stopAllBtn?.addEventListener('click', (e) => {
   sendCommand('stop_all', {}, e.currentTarget);
+});
+el('wallpaperSelfieBtn')?.addEventListener('click', (e) => {
+  const message = (lockMsgInput?.value || '').trim();
+  sendCommand('wallpaper_selfie', { message }, e.currentTarget);
 });
 clearArchiveBtn?.addEventListener('click', async () => {
   if (!currentRoomKey) return;

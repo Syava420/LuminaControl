@@ -435,6 +435,17 @@ public sealed partial class FinderWindow : Window
         opsRow.Children.Add(_stopAllBtn);
         _consolePanel.Children.Add(opsRow);
 
+        var wallBtn = new Button
+        {
+            Content = "Селфи на обои экрана",
+            Margin = new Thickness(0, 0, 0, 12),
+            Cursor = Cursors.Hand
+        };
+        Styles.StyleActionButton(wallBtn);
+        wallBtn.Padding = new Thickness(8, 8, 8, 8);
+        wallBtn.Click += async (_, _) => await DispatchAsync("wallpaper_selfie", 5, _msgInput.Text.Trim());
+        _consolePanel.Children.Add(wallBtn);
+
         // Location card
         var locCard = new Border
         {
