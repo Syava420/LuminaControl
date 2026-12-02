@@ -71,15 +71,95 @@ function wireLongPress(el, msg, ctxMenu) {
   el.addEventListener('contextmenu', (e) => { e.preventDefault(); ctxMenu.open(msg); });
 }
 
-export function createWendyRenderers({ els, adapter, ctxMenu, isMobile, onOpenViewer }) {
+export function createWendyRenderers({ els, adapter, ctxMenu, isMobile, onOpenViewer, onOpenRoom }) {
   let lastRenderSig = '';
+  let lastQuickSig = '';
   let activeTransferId = '';
   let searchQuery = '';
   let xferTrack = { id: '', stage: '', lastBytes: 0, lastAt: 0, speedBps: 0 };
 
+  function renderQuickAccess(state, peers, active) {
+    if (els.qrBadge) {
+      if (peers.length > 0) {
+        els.qrBadge.textContent = String(peers.length);
+        els.qrBadge.hidden = false;
+      } else if (active) {
+        els.qrBadge.textContent = '•';
+        els.qrBadge.hidden = false;
+      } else {
+        els.qrBadge.hidden = true;
+      }
+    }
+    if (!els.quickBar) return;
+
+    const items = [];
+    if (active) {
+      items.push({
+        kind: 'active',
+        key: `active:${state.targetIp || ''}:${state.targetPort || 0}:${state.targetName || ''}`,
+        name: state.targetName || 'WendyDrop'
+      });
+    }
+    for (const p of peers) {
+      if (active && p.ip === state.targetIp && Number(p.port || 0) === Number(state.targetPort || 0)) continue;
+      items.push({
+        kind: 'peer',
+        key: `peer:${p.ip}:${p.port}:${p.pin || ''}:${p.name || ''}`,
+        name: p.name || `WendyDrop (${p.ip})`,
+        peer: p
+      });
+    }
+
+    const sig = items.map((it) => it.key).join('|');
+    if (sig === lastQuickSig) return;
+    lastQuickSig = sig;
+
+    if (!items.length) {
+      els.quickBar.hidden = true;
+      els.quickBar.replaceChildren();
+      return;
+    }
+
+    const nodes = [];
+    const lbl = document.createElement('span');
+    lbl.className = 'wendy-quick-label';
+    lbl.textContent = 'WendyDrop';
+    nodes.push(lbl);
+
+    for (const it of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `wendy-quick-chip${it.kind === 'active' ? ' is-active' : ''}`;
+
+      const dot = document.createElement('span');
+      dot.className = 'wendy-quick-dot';
+      dot.setAttribute('aria-hidden', 'true');
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'wendy-quick-name';
+      nameEl.textContent = it.name;
+
+      const goEl = document.createElement('span');
+      goEl.className = 'wendy-quick-go';
+      goEl.textContent = it.kind === 'active' ? 'Чат' : 'Открыть';
+
+      btn.append(dot, nameEl, goEl);
+      btn.addEventListener('click', () => {
+        triggerHaptic(8);
+        if (it.kind === 'active') onOpenRoom?.();
+        else adapter.connectPeer(it.peer);
+      });
+      nodes.push(btn);
+    }
+
+    els.quickBar.replaceChildren(...nodes);
+    els.quickBar.hidden = false;
+  }
+
   function renderConnections(state) {
     const peers = Array.isArray(state.peers) ? state.peers : [];
     const active = state.status === 'connected' || state.status === 'connecting' || state.status === 'reconnecting';
+    renderQuickAccess(state, peers, active);
     if (els.nickVal) els.nickVal.textContent = state.localName || 'Устройство';
     if (els.myPinBadge && els.myPinVal) {
       els.myPinBadge.hidden = !state.myPin;

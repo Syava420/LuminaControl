@@ -139,6 +139,8 @@ import { createWendyRenderers } from '/wendy/render.js';
     connNickInput: $('wendyConnNickInput'),
     connNickSave: $('wendyConnNickSaveBtn'),
     connNickCancel: $('wendyConnNickCancelBtn'),
+    quickBar: $('wendyQuickBar'),
+    qrBadge: $('dropQrBadge'),
     reopenBtn: $('wendyReopenRoomBtn'),
     reopenLabel: $('wendyReopenLabel'),
     pinForm: $('wendyPinForm'),
@@ -231,7 +233,17 @@ import { createWendyRenderers } from '/wendy/render.js';
     if (els.viewer) els.viewer.hidden = false;
   }
 
-  renderers = createWendyRenderers({ els, adapter, ctxMenu, isMobile, onOpenViewer: openViewer });
+  renderers = createWendyRenderers({
+    els,
+    adapter,
+    ctxMenu,
+    isMobile,
+    onOpenViewer: openViewer,
+    onOpenRoom: () => {
+      if (!roomDialog.open) roomDialog.showModal();
+      renderAll();
+    }
+  });
 
   attachSwipeDownClose(els.viewer, els.viewer, () => {
     if (els.viewer) els.viewer.hidden = true;
@@ -244,14 +256,18 @@ import { createWendyRenderers } from '/wendy/render.js';
     syncPolling();
   });
 
+  const panelDropEl = document.getElementById('panel-drop');
+
   function syncPolling() {
     if (native) return;
     const state = adapter.getState();
     const pcConnDlg = document.getElementById('wendyPcConnDialog');
-    const needed = Boolean(connDialog?.open || roomDialog.open || pcConnDlg?.open);
+    const modalOpen = Boolean(connDialog?.open || roomDialog.open || pcConnDlg?.open);
+    const panelOpen = Boolean(panelDropEl && !panelDropEl.hidden && document.visibilityState === 'visible');
+    const needed = modalOpen || panelOpen;
     const hasBusy = Array.isArray(state?.messages) &&
       state.messages.some((m) => m.status === 'uploading' || m.status === 'downloading');
-    const desiredMs = hasBusy ? 350 : 900;
+    const desiredMs = hasBusy ? 350 : (modalOpen ? 900 : 2200);
     if (needed && (!pollTimer || pollIntervalMs !== desiredMs)) {
       if (pollTimer) clearInterval(pollTimer);
       pollIntervalMs = desiredMs;
@@ -459,17 +475,34 @@ import { createWendyRenderers } from '/wendy/render.js';
 
   roomDialog.addEventListener('close', syncPolling);
 
+  function syncBackgroundDiscovery() {
+    const isVisible = document.visibilityState === 'visible';
+    const wantActive = Boolean(connDialog?.open) || (isVisible && panelDropEl && !panelDropEl.hidden);
+    if (native) {
+      if (wantActive || isVisible) adapter.startDiscovery();
+      else adapter.stopDiscovery();
+    } else if (wantActive) {
+      adapter.startDiscovery();
+    }
+    syncPolling();
+  }
+
   if (connDialog) {
     new MutationObserver(() => {
       if (connDialog.open) {
         adapter.startDiscovery();
         renderAll();
       } else {
-        adapter.stopDiscovery();
+        syncBackgroundDiscovery();
       }
       syncPolling();
     }).observe(connDialog, { attributes: true, attributeFilter: ['open'] });
   }
+  if (panelDropEl) {
+    new MutationObserver(() => syncBackgroundDiscovery())
+      .observe(panelDropEl, { attributes: true, attributeFilter: ['hidden'] });
+  }
+  document.addEventListener('visibilitychange', syncBackgroundDiscovery);
 
   window.addEventListener('wendy-open-panel', () => {
     if (native) {
@@ -507,5 +540,6 @@ import { createWendyRenderers } from '/wendy/render.js';
   if (isPcEmbed && cachedPcState?.status && cachedPcState.status !== 'idle') {
     roomDialog.showModal();
   }
+  syncBackgroundDiscovery();
   renderAll();
 })();
