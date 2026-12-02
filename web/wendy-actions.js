@@ -391,13 +391,49 @@ export function attachDropZone(dialogEl, shellEl, onFiles) {
   if (!dialogEl || typeof onFiles !== 'function') return;
   let dragDepth = 0;
   const setHighlight = (on) => shellEl?.classList.toggle('is-dragover', Boolean(on));
-  const extractFiles = (dt) => {
-    if (!dt) return [];
-    if (dt.files?.length) return Array.from(dt.files);
-    if (dt.items?.length) {
-      return Array.from(dt.items).filter((it) => it.kind === 'file').map((it) => it.getAsFile()).filter(Boolean);
+
+  const readEntryFiles = (entry) => new Promise((resolve) => {
+    if (!entry) { resolve([]); return; }
+    if (entry.isFile) {
+      entry.file((f) => resolve(f ? [f] : []), () => resolve([]));
+      return;
     }
-    return [];
+    if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const all = [];
+      const next = () => {
+        reader.readEntries(async (entries) => {
+          if (!entries || !entries.length) { resolve(all); return; }
+          for (const child of entries) {
+            const nested = await readEntryFiles(child);
+            all.push(...nested);
+          }
+          next();
+        }, () => resolve(all));
+      };
+      next();
+      return;
+    }
+    resolve([]);
+  });
+
+  const extractFiles = async (dt) => {
+    if (!dt) return [];
+    if (dt.items?.length) {
+      const collected = [];
+      for (const it of Array.from(dt.items)) {
+        if (it.kind !== 'file') continue;
+        const entry = it.webkitGetAsEntry?.();
+        if (entry?.isDirectory) {
+          collected.push(...await readEntryFiles(entry));
+        } else {
+          const f = it.getAsFile();
+          if (f && (f.size > 0 || entry?.isFile)) collected.push(f);
+        }
+      }
+      if (collected.length) return collected;
+    }
+    return dt.files?.length ? Array.from(dt.files) : [];
   };
   dialogEl.addEventListener('dragenter', (e) => {
     e.preventDefault();
@@ -421,7 +457,7 @@ export function attachDropZone(dialogEl, shellEl, onFiles) {
     e.stopPropagation();
     dragDepth = 0;
     setHighlight(false);
-    const files = extractFiles(e.dataTransfer);
+    const files = await extractFiles(e.dataTransfer);
     if (files.length) await onFiles(files);
   });
   window.addEventListener('dragover', (e) => { if (dialogEl.open) e.preventDefault(); });
