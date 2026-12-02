@@ -57,7 +57,7 @@ public sealed partial class WendyPcBridge
             {
                 string name = SanitizeFileName(Path.GetFileName(p));
                 long size = new FileInfo(p).Length;
-                await using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, useAsync: true);
+                await using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 512 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
                 await UploadStreamInternalAsync(fs, name, size, p).ConfigureAwait(false);
             }
             else if (Directory.Exists(p))
@@ -209,8 +209,8 @@ public sealed partial class WendyPcBridge
                 : AllocateUniquePath(_downloadsDir, safeName);
             if (storedPath != localSourcePath)
             {
-                await using var outFs = new FileStream(storedPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
-                await source.CopyToAsync(outFs, 65536).ConfigureAwait(false);
+                await using var outFs = new FileStream(storedPath, FileMode.Create, FileAccess.Write, FileShare.None, 512 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await source.CopyToAsync(outFs, 512 * 1024).ConfigureAwait(false);
             }
             long actualSize = new FileInfo(storedPath).Length;
             string hostName = Path.GetFileName(storedPath);
@@ -285,7 +285,7 @@ public sealed partial class WendyPcBridge
                             NotifyChanged();
                         }
                     });
-                    var streamContent = new StreamContent(progressStream, 65536);
+                    var streamContent = new StreamContent(progressStream, 512 * 1024);
                     streamContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
                     if (sizeBytes >= 0) streamContent.Headers.ContentLength = sizeBytes;
 
@@ -397,17 +397,19 @@ public sealed partial class WendyPcBridge
             NotifyChanged();
         }
 
+        string dst = UniqueFilePath(_downloadsDir, safeName);
+        string partPath = dst + ".part";
         try
         {
             using var resp = await _http.GetAsync(fileUrl, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
             long total = resp.Content.Headers.ContentLength ?? (existing?.size ?? 0);
-            string dst = UniqueFilePath(_downloadsDir, safeName);
 
+            const int chunkSize = 512 * 1024;
             await using var remoteStream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            await using (var fs = new FileStream(dst, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            await using (var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, chunkSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                byte[] buf = new byte[65536];
+                byte[] buf = new byte[chunkSize];
                 long done = 0;
                 long lastEmit = 0;
                 int read;
@@ -416,14 +418,17 @@ public sealed partial class WendyPcBridge
                     await fs.WriteAsync(buf.AsMemory(0, read)).ConfigureAwait(false);
                     done += read;
                     long tick = Environment.TickCount64;
-                    if (existing != null && total > 0 && tick - lastEmit >= 100)
+                    if (existing != null && total > 0 && tick - lastEmit >= 120)
                     {
                         lastEmit = tick;
+                        existing.loadedBytes = done;
                         existing.progress = (int)Math.Clamp(done * 100L / total, 1, 99);
                         NotifyChanged();
                     }
                 }
             }
+            dst = UniqueFilePath(_downloadsDir, safeName);
+            File.Move(partPath, dst, overwrite: true);
 
             if (existing != null)
             {
@@ -438,6 +443,7 @@ public sealed partial class WendyPcBridge
         }
         catch (Exception ex)
         {
+            try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
             if (existing != null)
             {
                 existing.status = "error";

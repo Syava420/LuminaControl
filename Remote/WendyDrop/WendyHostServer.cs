@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -35,6 +36,7 @@ internal sealed class WendyHostServer : IDisposable
     private readonly string _downloadsDir;
 
     private readonly ConcurrentDictionary<Guid, WsClientEntry> _wsClients = new();
+    private readonly ConcurrentDictionary<string, byte> _authorizedIps = new(StringComparer.Ordinal);
     private TcpListener? _listener;
     private UdpClient? _udpResponder;
     private CancellationTokenSource? _cts;
@@ -194,6 +196,7 @@ internal sealed class WendyHostServer : IDisposable
                     await HttpHelper.WriteResponseAsync(stream, 403, "Forbidden", "text/plain; charset=utf-8", "invalid_pin"u8.ToArray(), null, ct).ConfigureAwait(false);
                     return;
                 }
+                if (!string.IsNullOrEmpty(remoteIp)) _authorizedIps[remoteIp] = 1;
                 string peerName = req.Query.TryGetValue("name", out string? nm) && !string.IsNullOrWhiteSpace(nm)
                     ? nm.Trim()
                     : $"WendyDrop ({remoteIp})";
@@ -206,6 +209,11 @@ internal sealed class WendyHostServer : IDisposable
             if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(req.Path, "/upload", StringComparison.Ordinal))
             {
+                if (!IsAuthorizedPeer(remoteIp, req))
+                {
+                    await HttpHelper.WriteResponseAsync(stream, 403, "Forbidden", "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}"u8.ToArray(), null, ct).ConfigureAwait(false);
+                    return;
+                }
                 await HandleUploadAsync(stream, req, remoteIp, ct).ConfigureAwait(false);
                 return;
             }
@@ -213,6 +221,11 @@ internal sealed class WendyHostServer : IDisposable
             if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
                 req.Path.StartsWith("/files/", StringComparison.Ordinal))
             {
+                if (!IsAuthorizedPeer(remoteIp, req))
+                {
+                    await HttpHelper.WriteResponseAsync(stream, 403, "Forbidden", "text/plain", "unauthorized"u8.ToArray(), null, ct).ConfigureAwait(false);
+                    return;
+                }
                 string rawName = Uri.UnescapeDataString(req.Path["/files/".Length..]).Trim('/');
                 await HandleFileDownloadAsync(stream, rawName, ct).ConfigureAwait(false);
                 return;
@@ -340,18 +353,30 @@ internal sealed class WendyHostServer : IDisposable
                 (string mpTemp, string mpName, _, written) = await MultipartStreamReader.SaveFilePartAsync(
                     bounded,
                     boundary,
-                    raw => (tmpPath, WendyPcBridge.SanitizePublicFileName(raw)),
+                    raw => (tmpPath, WendyPcBridge.SanitizePublicFileName(raw ?? "file.bin")),
                     (_, _) => { },
                     ct).ConfigureAwait(false);
+                if (bounded.Remaining is > 0 and <= 8192)
+                {
+                    byte[] drainBuf = ArrayPool<byte>.Shared.Rent(4096);
+                    try
+                    {
+                        while (bounded.Remaining > 0)
+                        {
+                            if (await bounded.ReadAsync(drainBuf.AsMemory(0, 4096), ct).ConfigureAwait(false) <= 0) break;
+                        }
+                    }
+                    finally { ArrayPool<byte>.Shared.Return(drainBuf); }
+                }
                 if (!string.IsNullOrWhiteSpace(mpName)) safeName = mpName;
                 dstPath = WendyPcBridge.AllocateUniquePath(_downloadsDir, safeName);
                 File.Move(mpTemp, dstPath, overwrite: true);
             }
             else
             {
-                await using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                await using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 512 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
                 {
-                    await bounded.CopyToAsync(fs, 65536, ct).ConfigureAwait(false);
+                    await bounded.CopyToAsync(fs, 512 * 1024, ct).ConfigureAwait(false);
                 }
                 written = new FileInfo(tmpPath).Length;
                 File.Move(tmpPath, dstPath, overwrite: true);
@@ -372,6 +397,19 @@ internal sealed class WendyHostServer : IDisposable
         }
     }
 
+    private bool IsAuthorizedPeer(string remoteIp, ParsedHttpRequest req)
+    {
+        if (IPAddress.TryParse(remoteIp, out var ip) && IPAddress.IsLoopback(ip))
+            return true;
+        if (!string.IsNullOrEmpty(remoteIp) && _authorizedIps.ContainsKey(remoteIp))
+            return true;
+        if (req.Query.TryGetValue("pin", out string? qp) && string.Equals(qp.Trim(), _getPin(), StringComparison.Ordinal))
+            return true;
+        if (req.Headers.TryGetValue("x-wendy-pin", out string? hp) && string.Equals(hp.Trim(), _getPin(), StringComparison.Ordinal))
+            return true;
+        return false;
+    }
+
     private async Task HandleFileDownloadAsync(NetworkStream stream, string fileName, CancellationToken ct)
     {
         string clean = WendyPcBridge.SanitizePublicFileName(fileName);
@@ -387,8 +425,30 @@ internal sealed class WendyHostServer : IDisposable
             return;
         }
 
-        byte[] bytes = await File.ReadAllBytesAsync(fullPath, ct).ConfigureAwait(false);
-        await HttpHelper.WriteResponseAsync(stream, 200, "OK", "application/octet-stream", bytes, null, ct).ConfigureAwait(false);
+        const int streamChunkSize = 512 * 1024;
+        await using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, streamChunkSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        string headers =
+            "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            $"Content-Length: {fs.Length}\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "Connection: close\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(headers), ct).ConfigureAwait(false);
+
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(streamChunkSize);
+        try
+        {
+            int read;
+            while ((read = await fs.ReadAsync(buffer.AsMemory(0, streamChunkSize), ct).ConfigureAwait(false)) > 0)
+            {
+                await stream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            }
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     public void Dispose()

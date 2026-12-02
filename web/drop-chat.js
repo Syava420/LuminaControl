@@ -392,9 +392,18 @@ export function createChatRenderer({
     return bubble;
   }
 
+  function formatUploadSubText(job) {
+    const pct = job.total > 0 ? Math.min(100, Math.round((job.loaded / job.total) * 100)) : 0;
+    const speedTxt = job.speedBps > 0 ? ` · ${formatSpeed(job.speedBps)}` : '';
+    if (job.status === 'error' || job.status === 'waiting_retry') return job.errorText || 'Ошибка загрузки';
+    if (job.status === 'queued') return `В очереди · ${formatBytes(job.total)}`;
+    return `${pct}% · ${formatBytes(job.loaded)} / ${formatBytes(job.total)}${speedTxt}`;
+  }
+
   function buildUploadingBubble(job) {
     const bubble = document.createElement('div');
     bubble.className = 'chat-bubble chat-file-bubble';
+    bubble.dataset.uploadId = job.queueId;
 
     const ext = (job.file.name || '').split('.').pop()?.toUpperCase()?.slice(0, 4) || 'FILE';
     const row = document.createElement('div');
@@ -411,12 +420,9 @@ export function createChatRenderer({
     nameEl.textContent = job.file.name || 'Файл';
 
     const pct = job.total > 0 ? Math.min(100, Math.round((job.loaded / job.total) * 100)) : 0;
-    const speedTxt = job.speedBps > 0 ? ` · ${formatSpeed(job.speedBps)}` : '';
     const sub = document.createElement('div');
     sub.className = 'chat-file-size';
-    if (job.status === 'error' || job.status === 'waiting_retry') sub.textContent = job.errorText || 'Ошибка загрузки';
-    else if (job.status === 'queued') sub.textContent = `В очереди · ${formatBytes(job.total)}`;
-    else sub.textContent = `${pct}% · ${formatBytes(job.loaded)} / ${formatBytes(job.total)}${speedTxt}`;
+    sub.textContent = formatUploadSubText(job);
 
     info.append(nameEl, sub);
     row.append(badge, info);
@@ -448,6 +454,26 @@ export function createChatRenderer({
     footer.appendChild(createTimeMeta(job.createdUnixMs, true, 'tg-block-meta'));
     bubble.appendChild(footer);
     return bubble;
+  }
+
+  function updateUploadProgress(pendingJobs) {
+    if (!chatListEl || !Array.isArray(pendingJobs)) return false;
+    let updatedAll = true;
+    for (const job of pendingJobs) {
+      const bubble = chatListEl.querySelector(`[data-upload-id="${CSS.escape(job.queueId)}"]`);
+      if (!bubble) {
+        updatedAll = false;
+        continue;
+      }
+      const subEl = bubble.querySelector('.chat-file-size');
+      if (subEl) subEl.textContent = formatUploadSubText(job);
+      const fillEl = bubble.querySelector('.chat-progress-fill');
+      if (fillEl) {
+        const pct = job.total > 0 ? Math.min(100, Math.round((job.loaded / job.total) * 100)) : 0;
+        fillEl.style.width = `${job.status === 'queued' ? 4 : pct}%`;
+      }
+    }
+    return updatedAll;
   }
 
   function groupTimelineEntries(chronologicalItems) {
@@ -568,6 +594,7 @@ export function createChatRenderer({
 
   return {
     render,
+    updateUploadProgress,
     scrollToBottom,
     setSearchQuery: (q) => { searchQuery = String(q || ''); }
   };

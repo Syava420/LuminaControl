@@ -108,6 +108,7 @@ public sealed class DropController
         DropFolderPath = ResolveDropFolder();
         _historyPath = Path.Combine(RemoteSettings.ConfigDir, "drop_history.json");
         Directory.CreateDirectory(DropFolderPath);
+        CleanupStalePartFiles();
         LoadHistory();
     }
 
@@ -356,8 +357,8 @@ public sealed class DropController
             var removed = _items[idx];
             _items.RemoveAt(idx);
             if (!string.IsNullOrEmpty(removed.LocalPath) &&
-                string.Equals(removed.Direction, "phone_to_pc", StringComparison.Ordinal) &&
-                IsInsideDropFolder(removed.LocalPath))
+                (string.Equals(removed.Direction, "phone_to_pc", StringComparison.Ordinal) && IsInsideDropFolder(removed.LocalPath) ||
+                 IsInsideFoldersCache(removed.LocalPath)))
             {
                 fileToDelete = removed.LocalPath;
             }
@@ -375,11 +376,21 @@ public sealed class DropController
     public void ClearItems()
     {
         DropStateDto state;
+        List<string> folderZipsToDelete = [];
         lock (_sync)
         {
+            foreach (var item in _items)
+            {
+                if (!string.IsNullOrEmpty(item.LocalPath) && IsInsideFoldersCache(item.LocalPath))
+                    folderZipsToDelete.Add(item.LocalPath);
+            }
             _items.Clear();
             PersistLocked();
             state = BuildStateLocked();
+        }
+        foreach (string path in folderZipsToDelete)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
         DropChanged?.Invoke(state);
     }
@@ -505,6 +516,29 @@ public sealed class DropController
             if (!File.Exists(next)) return next;
         }
         return Path.Combine(DropFolderPath, $"{stem}_{CreateId()[..6]}{ext}");
+    }
+
+    private bool IsInsideFoldersCache(string filePath)
+    {
+        try
+        {
+            string foldersRoot = Path.GetFullPath(Path.Combine(DropFolderPath, "_folders"))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return Path.GetFullPath(filePath).StartsWith(foldersRoot, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    private void CleanupStalePartFiles()
+    {
+        try
+        {
+            foreach (string part in Directory.EnumerateFiles(DropFolderPath, ".lumina_part_*.tmp"))
+            {
+                try { File.Delete(part); } catch { }
+            }
+        }
+        catch { }
     }
 
     private bool IsInsideDropFolder(string filePath)

@@ -354,6 +354,7 @@ function connectWebSocket() {
       else if (msg.type === 'axiom_ack') axiomApi?.handleAck(msg.data);
       else if (msg.type === 'drop') dropApi?.renderState(msg.data);
       else if (msg.type === 'drop_progress') dropApi?.handleProgress(msg.data);
+      else if (msg.type === 'wendy_update') window.dispatchEvent(new CustomEvent('wendy-server-update', { detail: msg.data }));
       else if (msg.type === 'text_focus') keyboardApi?.handleTextFocus?.(msg.data);
       else if (msg.type === 'find_phone') {
         const execExtras = window.LuminaFinder?.executeCommandWithExtras;

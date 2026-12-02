@@ -188,10 +188,20 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
     renderer.render(serverItems, pendingJobs);
   }
 
+  function updateProgressNow() {
+    clearTimeout(queuedRenderTimer);
+    queuedRenderTimer = null;
+    lastRenderAt = performance.now();
+    updateHeader();
+    if (!renderer.updateUploadProgress(pendingJobs)) {
+      renderer.render(serverItems, pendingJobs);
+    }
+  }
+
   function scheduleProgressRender() {
     const elapsed = performance.now() - lastRenderAt;
-    if (elapsed >= 120) renderNow();
-    else if (!queuedRenderTimer) queuedRenderTimer = setTimeout(renderNow, 120 - elapsed);
+    if (elapsed >= 120) updateProgressNow();
+    else if (!queuedRenderTimer) queuedRenderTimer = setTimeout(updateProgressNow, 120 - elapsed);
   }
 
   function updateHeader() {
@@ -589,7 +599,18 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
       wsConnLabel = (label || '').toLowerCase();
       updateHeader();
     },
-    handleProgress: () => {},
+    handleProgress: (prog) => {
+      if (!prog || !dropChatSub) return;
+      const hasLocalUploads = pendingJobs.some((j) => j.status === 'uploading' || j.status === 'queued' || j.status === 'waiting_retry');
+      if (hasLocalUploads) return;
+      const pct = Number(prog.percent || 0);
+      if (pct >= 100) {
+        updateHeader();
+        return;
+      }
+      dropChatSub.dataset.conn = 'connected';
+      dropChatSub.textContent = `${prog.fileName || 'загрузка'} · ${pct}%`;
+    },
     onTabActivated: () => requestAnimationFrame(() => renderer.scrollToBottom(true))
   };
 }

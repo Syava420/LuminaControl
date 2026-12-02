@@ -267,7 +267,7 @@ import { createWendyRenderers } from '/wendy/render.js';
     const needed = modalOpen || panelOpen;
     const hasBusy = Array.isArray(state?.messages) &&
       state.messages.some((m) => m.status === 'uploading' || m.status === 'downloading');
-    const desiredMs = hasBusy ? 350 : (modalOpen ? 900 : 2200);
+    const desiredMs = hasBusy ? 1200 : (modalOpen ? 1800 : 3000);
     if (needed && (!pollTimer || pollIntervalMs !== desiredMs)) {
       if (pollTimer) clearInterval(pollTimer);
       pollIntervalMs = desiredMs;
@@ -382,6 +382,28 @@ import { createWendyRenderers } from '/wendy/render.js';
     if (await adapter.sendText(msg)) els.textInput.value = '';
   });
 
+  function sendWendyFileXhr(file, url, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url, true);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name || 'file.bin'));
+      xhr.upload.addEventListener('progress', (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(99, Math.round((ev.loaded * 100) / ev.total)));
+        }
+      });
+      xhr.addEventListener('load', () => {
+        let json = null;
+        try { json = JSON.parse(xhr.responseText || '{}'); } catch {}
+        resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, json });
+      });
+      xhr.addEventListener('error', () => reject(new Error('сбой сети')));
+      xhr.addEventListener('abort', () => reject(new Error('отменено')));
+      xhr.send(file);
+    });
+  }
+
   async function uploadPcFiles(fileList) {
     const files = Array.from(fileList || []).filter(Boolean);
     if (!files.length) return;
@@ -396,30 +418,23 @@ import { createWendyRenderers } from '/wendy/render.js';
       let sentOk = false;
       let lastError = '';
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        if (els.roomSub) {
+        const setLabel = (pctTxt = '') => {
+          if (!els.roomSub) return;
           const retryNote = attempt > 1 ? ` (повтор ${attempt - 1}/2)` : '';
-          els.roomSub.textContent = files.length > 1
-            ? `отправка ${i + 1}/${files.length}: ${file.name}${retryNote}…`
-            : `отправка: ${file.name}${retryNote}…`;
-        }
+          const prefix = files.length > 1 ? `отправка ${i + 1}/${files.length}: ` : 'отправка: ';
+          els.roomSub.textContent = `${prefix}${file.name}${pctTxt}${retryNote}…`;
+        };
+        setLabel('');
         try {
-          const res = await fetch(`/api/wendy/upload${adapter.authQuery()}`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/octet-stream',
-              'X-Filename': encodeURIComponent(file.name || 'file.bin')
-            },
-            body: file
+          const res = await sendWendyFileXhr(file, `/api/wendy/upload${adapter.authQuery()}`, (pct) => {
+            setLabel(` · ${pct}%`);
           });
           if (res.ok) {
             sentOk = true;
             break;
           }
           let detail = `HTTP ${res.status}`;
-          try {
-            const j = await res.json();
-            if (j?.error) detail = `${detail} (${j.error})`;
-          } catch {}
+          if (res.json?.error) detail = `${detail} (${res.json.error})`;
           lastError = `Не удалось отправить ${file.name}: ${detail}`;
           const isTransient = res.status === 502 || res.status === 503 || res.status === 504;
           if (!isTransient || attempt === maxAttempts) break;
@@ -537,6 +552,11 @@ import { createWendyRenderers } from '/wendy/render.js';
   });
   refreshBtn?.addEventListener('click', () => adapter.startDiscovery());
   window.addEventListener('wendy-native-update', renderAll);
+  window.addEventListener('wendy-server-update', () => {
+    if (!native && (connDialog?.open || roomDialog.open || (panelDropEl && !panelDropEl.hidden))) {
+      adapter.refreshState();
+    }
+  });
   if (isPcEmbed && cachedPcState?.status && cachedPcState.status !== 'idle') {
     roomDialog.showModal();
   }

@@ -72,39 +72,36 @@ public sealed partial class RemoteServer
             return;
         }
 
-        string tempDir = Path.Combine(Path.GetTempPath(), "lumina_wendy_up");
-        Directory.CreateDirectory(tempDir);
-        string tempPath = Path.Combine(tempDir, $"{Guid.NewGuid():N}.tmp");
-        string safeFileName = "file";
-        long writtenBytes;
         await using var boundedInput = new PrefixedBoundedStream(req.InitialBodyBytes, stream, req.ContentLength, ct);
         string? contentType = req.Headers.TryGetValue("content-type", out string? ctHeader) ? ctHeader : null;
 
+        if (!MultipartStreamReader.TryExtractBoundary(contentType, out string boundary))
+        {
+            string? rawName = req.Headers.TryGetValue("x-filename", out string? xf)
+                ? SafeUnescapeHeader(xf)
+                : (req.Query.TryGetValue("filename", out string? qf) ? qf : "file");
+            string directName = SafeFileName(rawName);
+            var (okDirect, errDirect) = await WendyBridge.UploadStreamInternalAsync(boundedInput, directName, req.ContentLength).ConfigureAwait(false);
+            await HttpHelper.WriteJsonAsync(stream, okDirect ? 200 : 502, okDirect ? "OK" : "Bad Gateway", new { ok = okDirect, error = errDirect }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "lumina_wendy_up");
+        Directory.CreateDirectory(tempDir);
+        string tempPath = Path.Combine(tempDir, $"{Guid.NewGuid():N}.tmp");
+        string safeFileName;
+        long writtenBytes;
+
         try
         {
-            if (MultipartStreamReader.TryExtractBoundary(contentType, out string boundary))
-            {
-                (_, safeFileName, _, writtenBytes) = await MultipartStreamReader.SaveFilePartAsync(
-                    boundedInput,
-                    boundary,
-                    rawName => (tempPath, SafeFileName(rawName)),
-                    (_, _) => { },
-                    ct).ConfigureAwait(false);
-            }
-            else
-            {
-                string? rawName = req.Headers.TryGetValue("x-filename", out string? xf)
-                    ? SafeUnescapeHeader(xf)
-                    : (req.Query.TryGetValue("filename", out string? qf) ? qf : "file");
-                safeFileName = SafeFileName(rawName);
-                await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
-                {
-                    await boundedInput.CopyToAsync(fs, 65536, ct).ConfigureAwait(false);
-                }
-                writtenBytes = new FileInfo(tempPath).Length;
-            }
+            (_, safeFileName, _, writtenBytes) = await MultipartStreamReader.SaveFilePartAsync(
+                boundedInput,
+                boundary,
+                rawName => (tempPath, SafeFileName(rawName)),
+                (_, _) => { },
+                ct).ConfigureAwait(false);
 
-            await using var readBack = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+            await using var readBack = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 512 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
             var (ok, err) = await WendyBridge.UploadStreamInternalAsync(readBack, safeFileName, writtenBytes).ConfigureAwait(false);
             await HttpHelper.WriteJsonAsync(stream, ok ? 200 : 502, ok ? "OK" : "Bad Gateway", new { ok, error = err }, ct).ConfigureAwait(false);
         }
