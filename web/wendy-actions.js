@@ -314,7 +314,7 @@ export function createProgressRingEl(percent, labelText) {
   svg.append(bg, fg);
   const txt = document.createElement('span');
   txt.className = 'wendy-prog-pct';
-  txt.textContent = pct > 0 ? `${pct}%` : (labelText || '…');
+  txt.textContent = labelText || (pct > 0 ? `${pct}%` : '…');
   wrap.append(svg, txt);
   return wrap;
 }

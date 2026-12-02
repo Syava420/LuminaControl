@@ -110,6 +110,14 @@ import {
       </div>
       <div id="wendyRoomErrBanner" class="conn-error-banner" hidden></div>
       <div id="wendyRoomMessages" class="wendy-room-list"></div>
+      <div id="wendyTransferBar" class="wendy-xfer-bar" hidden>
+        <div class="wendy-xfer-meta">
+          <div id="wendyXferName" class="wendy-xfer-name">Отправка…</div>
+          <div id="wendyXferSub" class="wendy-xfer-sub">0%</div>
+        </div>
+        <button id="wendyXferCancelBtn" type="button" class="btn btn-danger btn-compact">Отменить</button>
+        <div class="wendy-xfer-track"><div id="wendyXferFill" class="wendy-xfer-fill"></div></div>
+      </div>
       <form id="wendyComposeForm" class="wendy-room-compose">
         <button id="wendyAttachBtn" type="button" class="wendy-circle-btn is-compose" aria-label="Прикрепить любой файл"></button>
         <input id="wendyPcFileInput" type="file" multiple hidden>
@@ -153,6 +161,11 @@ import {
   const roomSub = $('wendyRoomSub');
   const roomErrBanner = $('wendyRoomErrBanner');
   const roomMsgs = $('wendyRoomMessages');
+  const xferBar = $('wendyTransferBar');
+  const xferName = $('wendyXferName');
+  const xferSub = $('wendyXferSub');
+  const xferFill = $('wendyXferFill');
+  const xferCancelBtn = $('wendyXferCancelBtn');
   const roomNickBtn = $('wendyRoomNickBtn');
   const roomNickBar = $('wendyRoomNickBar');
   const roomNickInput = $('wendyRoomNickInput');
@@ -183,6 +196,8 @@ import {
   let viewerTarget = null;
   let pollTimer = null;
   let pollIntervalMs = 0;
+  let lastRenderSig = '';
+  let activeTransferId = '';
 
   const adapter = {
     getState() {
@@ -428,7 +443,25 @@ import {
 
     if (!roomMsgs) return;
     const list = Array.isArray(state.messages) ? state.messages : [];
+    const activeMsg = list.find((m) => m.status === 'uploading' || m.status === 'downloading') || null;
+    activeTransferId = activeMsg?.id || '';
+    if (xferBar) {
+      if (activeMsg) {
+        xferBar.hidden = false;
+        const pct = Math.max(0, Math.min(100, Math.round(Number(activeMsg.progress || 0))));
+        const sizeTxt = formatBytes(activeMsg.size);
+        const loadedTxt = activeMsg.loadedBytes > 0 ? formatBytes(activeMsg.loadedBytes) : '';
+        const spanTxt = loadedTxt && sizeTxt ? `${loadedTxt} / ${sizeTxt}` : sizeTxt;
+        if (xferName) xferName.textContent = `${activeMsg.status === 'uploading' ? 'Отправка' : 'Загрузка'}: ${activeMsg.filename || 'файл'}`;
+        if (xferSub) xferSub.textContent = [spanTxt, `${pct}%`].filter(Boolean).join(' · ');
+        if (xferFill) xferFill.style.width = `${pct}%`;
+      } else {
+        xferBar.hidden = true;
+      }
+    }
+
     if (!list.length) {
+      lastRenderSig = 'empty';
       const empty = document.createElement('div');
       empty.className = 'wendy-empty-chat';
       empty.textContent = state.status === 'connecting'
@@ -437,6 +470,26 @@ import {
       roomMsgs.replaceChildren(empty);
       return;
     }
+
+    const sig = list.map((m) => `${m.id}|${m.status}|${m.downloaded ? 1 : 0}|${m.filename || ''}|${m.url || ''}|${m.text || ''}`).join('\n');
+    if (sig === lastRenderSig) {
+      for (const m of list) {
+        if (m.status !== 'uploading' && m.status !== 'downloading') continue;
+        const rowEl = roomMsgs.querySelector(`[data-msg-id="${CSS.escape(m.id)}"]`);
+        if (!rowEl) continue;
+        const subEl = rowEl.querySelector('.wendy-tg-sub');
+        if (subEl) {
+          const sizeTxt = formatBytes(m.size);
+          const loadedTxt = m.loadedBytes > 0 ? formatBytes(m.loadedBytes) : '';
+          const progressLine = loadedTxt && sizeTxt ? `${loadedTxt} / ${sizeTxt}` : sizeTxt;
+          subEl.textContent = [progressLine, `${m.progress || 0}%`, 'отменить'].filter(Boolean).join(' · ');
+        }
+        const circleEl = rowEl.querySelector('.wendy-tg-circle');
+        if (circleEl) circleEl.replaceChildren(createProgressRingEl(m.progress, '✕'));
+      }
+      return;
+    }
+    lastRenderSig = sig;
 
     const stick = roomMsgs.scrollHeight - roomMsgs.scrollTop - roomMsgs.clientHeight < 100;
     const nodes = [];
@@ -465,6 +518,7 @@ import {
       lastSenderKey = senderKey;
 
       const item = document.createElement('div');
+      item.dataset.msgId = m.id;
       item.className = `wendy-msg${m.isMine ? ' is-mine' : ''}${m.type === 'file' ? ' is-file' : ''}`;
       wireLongPress(item, m);
       attachMessageSwipe(item, () => ctxMenu.open(m));
@@ -649,6 +703,10 @@ import {
     triggerHaptic(8);
     if (roomDialog.open) roomDialog.close();
     syncPolling();
+  });
+  xferCancelBtn?.addEventListener('click', () => {
+    triggerHaptic(12);
+    adapter.cancelTransfer(activeTransferId || '');
   });
   roomClearBtn?.addEventListener('click', () => adapter.clearHistory());
   disconnectBtn?.addEventListener('click', () => {

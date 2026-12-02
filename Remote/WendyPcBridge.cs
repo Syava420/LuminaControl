@@ -69,6 +69,7 @@ public sealed class WendyPcBridge : IDisposable
     private CancellationTokenSource? _wsCts;
     private readonly SemaphoreSlim _wsSendLock = new(1, 1);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeTransfers = new();
+    private volatile bool _batchCancelRequested;
     private int _connectGeneration;
     private string _targetIp = "";
     private int _targetPort;
@@ -420,15 +421,27 @@ public sealed class WendyPcBridge : IDisposable
 
     public void CancelTransfer(string id)
     {
-        if (string.IsNullOrWhiteSpace(id)) return;
-        if (_activeTransfers.TryRemove(id, out var cts))
+        _batchCancelRequested = true;
+        if (!string.IsNullOrWhiteSpace(id) && _activeTransfers.TryRemove(id, out var cts))
         {
             try { cts.Cancel(); } catch { }
+        }
+        else
+        {
+            foreach (var kv in _activeTransfers)
+            {
+                if (_activeTransfers.TryRemove(kv.Key, out var activeCts))
+                {
+                    try { activeCts.Cancel(); } catch { }
+                }
+            }
         }
         bool changed = false;
         lock (_sync)
         {
-            int removed = _messages.RemoveAll(m => m.id == id && m.status is "uploading" or "downloading");
+            int removed = string.IsNullOrWhiteSpace(id)
+                ? _messages.RemoveAll(m => m.status is "uploading" or "downloading")
+                : _messages.RemoveAll(m => m.id == id && m.status is "uploading" or "downloading");
             if (removed > 0)
             {
                 PersistLocked();
@@ -453,6 +466,7 @@ public sealed class WendyPcBridge : IDisposable
     public async Task UploadLocalFilesAsync(IEnumerable<string> paths)
     {
         if (string.IsNullOrEmpty(_targetIp)) return;
+        _batchCancelRequested = false;
         var expanded = new List<string>();
         foreach (string p in paths)
         {
@@ -472,11 +486,12 @@ public sealed class WendyPcBridge : IDisposable
 
         foreach (string p in expanded)
         {
-            if (string.IsNullOrEmpty(_targetIp) || !File.Exists(p)) continue;
+            if (_batchCancelRequested || string.IsNullOrEmpty(_targetIp) || !File.Exists(p)) break;
             string name = SanitizeFileName(Path.GetFileName(p));
             long size = new FileInfo(p).Length;
             await using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, useAsync: true);
             await UploadStreamInternalAsync(fs, name, size, p).ConfigureAwait(false);
+            if (_batchCancelRequested) break;
         }
     }
 
