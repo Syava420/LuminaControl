@@ -183,8 +183,8 @@ function renderSnapshot(data) {
     statusGlyph.className = ringing ? 'locator-glyph is-ringing' : (info.online ? 'locator-glyph is-online' : 'locator-glyph');
   }
   ringBadge.textContent = ringing ? 'Сирена и вспышка активны' : (info.online ? 'В сети · готов к поиску' : 'Ожидание отклика устройства');
-  ringStartBtn.hidden = ringing;
-  ringStopBtn.hidden = !ringing;
+  ringStartBtn.classList.toggle('is-active', ringing);
+  ringStopBtn.className = ringing ? 'btn btn-ok btn-lg' : 'btn btn-surface btn-lg';
 
   const batt = status.batteryPct ?? loc?.batteryPct ?? -1;
   batteryPill.textContent = batt >= 0 ? `${batt}%` : '—%';
@@ -323,8 +323,15 @@ el('copyCoordsBtn')?.addEventListener('click', async () => {
   setCmdStatus(ok ? 'Координаты скопированы' : 'Не удалось скопировать', ok ? 'ok' : 'err');
 });
 
-ringStartBtn.addEventListener('click', () => sendCommand('ring_start', {}, ringStartBtn));
-ringStopBtn.addEventListener('click', () => sendCommand('ring_stop', {}, ringStopBtn));
+ringStartBtn.addEventListener('click', () => {
+  ringStopBtn.className = 'btn btn-ok btn-lg';
+  ringBadge.textContent = 'Сирена и вспышка активны';
+  sendCommand('ring_start', {}, ringStartBtn);
+});
+ringStopBtn.addEventListener('click', () => {
+  ringStopBtn.className = 'btn btn-surface btn-lg';
+  sendCommand('ring_stop', {}, ringStopBtn);
+});
 el('locateBtn').addEventListener('click', (e) => sendCommand('locate', {}, e.currentTarget));
 el('photoBackBtn').addEventListener('click', (e) => sendCommand('photo_back', {}, e.currentTarget));
 el('photoFrontBtn').addEventListener('click', (e) => sendCommand('photo_front', {}, e.currentTarget));

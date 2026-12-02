@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#121214">
   <title>Lumina Локатор — Поиск устройства</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261202c">
 </head>
 <body>
   <main class="shell">
@@ -84,16 +84,18 @@
             <span id="cmdToast" class="toast-inline" role="status" aria-live="polite">Готово</span>
           </div>
 
-          <button id="ringStartBtn" type="button" class="btn btn-danger btn-lg">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-            </svg>
-            <span>Сирена и вспышка</span>
-          </button>
-          <button id="ringStopBtn" type="button" class="btn btn-ok btn-lg" hidden>
-            <span>Выключить сирену</span>
-          </button>
+          <div class="siren-row">
+            <button id="ringStartBtn" type="button" class="btn btn-danger btn-lg">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              <span>Сирена</span>
+            </button>
+            <button id="ringStopBtn" type="button" class="btn btn-surface btn-lg">
+              <span>Выключить</span>
+            </button>
+          </div>
 
           <div class="action-grid">
             <button id="locateBtn" type="button" class="btn btn-surface btn-tile-primary action-tile">
@@ -102,7 +104,7 @@
                   <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
                   <circle cx="12" cy="10" r="3" />
                 </svg>
-                <span class="tile-title">Найти на карте</span>
+                <span class="tile-title">На карте</span>
               </span>
               <span class="tile-sub">Запросить GPS</span>
             </button>
@@ -148,7 +150,7 @@
             <span id="locMeta" class="pill-muted">Нет данных</span>
           </div>
           <div id="locEmpty" class="empty-box">
-            Нажмите «Найти на карте», чтобы увидеть точное местоположение устройства.
+            Нажмите «На карте», чтобы увидеть точное местоположение устройства.
           </div>
           <div id="locBody" class="loc-body" hidden>
             <div class="coords-row">
@@ -190,6 +192,6 @@
     </section>
   </main>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=20261202c"></script>
 </body>
 </html>
