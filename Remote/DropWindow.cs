@@ -27,6 +27,7 @@ public sealed class DropWindow : Window
     private TextBlock _statusText = null!;
     private Ellipse _statusDot = null!;
     private Window? _qrPopup;
+    private Window? _dropCatcher;
     private bool _webInitStarted;
 
     public DropWindow(RemoteManager remote, Action? onOpenFinder = null)
@@ -65,6 +66,7 @@ public sealed class DropWindow : Window
         Loaded += (_, _) => _ = InitializeWebChatAsync();
         Closed += (_, _) =>
         {
+            try { _dropCatcher?.Close(); } catch { }
             try { _qrPopup?.Close(); } catch { }
             try { _webView?.Dispose(); } catch { }
         };
@@ -205,9 +207,15 @@ public sealed class DropWindow : Window
 
             var env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
             await _webView.EnsureCoreWebView2Async(env);
-            _webView.AllowExternalDrop = false;
 
             var core = _webView.CoreWebView2;
+            core.WebMessageReceived += (_, args) =>
+            {
+                if (args.TryGetWebMessageAsString() == "wendy-drag-enter")
+                {
+                    Dispatcher.BeginInvoke(ShowDropCatcher);
+                }
+            };
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreDefaultScriptDialogsEnabled = true;
@@ -598,5 +606,41 @@ public sealed class DropWindow : Window
             }
         }
         return result;
+    }
+
+    private void ShowDropCatcher()
+    {
+        if (_contentHost == null || !IsVisible) return;
+        if (_dropCatcher == null)
+        {
+            _dropCatcher = new Window
+            {
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = new SolidColorBrush(Color.FromArgb(14, 99, 102, 241)),
+                ShowInTaskbar = false,
+                ResizeMode = ResizeMode.NoResize,
+                AllowDrop = true,
+                Owner = this
+            };
+            _dropCatcher.DragEnter += OnWindowDragEnter;
+            _dropCatcher.DragOver += OnWindowDragOver;
+            _dropCatcher.DragLeave += (_, _) => _dropCatcher?.Hide();
+            _dropCatcher.Drop += (s, e) =>
+            {
+                _dropCatcher?.Hide();
+                OnWindowDrop(s, e);
+            };
+        }
+
+        Point topLeft = _contentHost.PointToScreen(new Point(0, 0));
+        var source = PresentationSource.FromVisual(this);
+        double dpiX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+        double dpiY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+        _dropCatcher.Left = topLeft.X / dpiX;
+        _dropCatcher.Top = topLeft.Y / dpiY;
+        _dropCatcher.Width = _contentHost.ActualWidth;
+        _dropCatcher.Height = _contentHost.ActualHeight;
+        if (!_dropCatcher.IsVisible) _dropCatcher.Show();
     }
 }

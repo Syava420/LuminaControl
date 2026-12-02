@@ -449,6 +449,7 @@ export function attachDropZone(dialogEl, shellEl, onFiles) {
     e.stopPropagation();
     dragDepth += 1;
     setHighlight(true);
+    try { window.chrome?.webview?.postMessage('wendy-drag-enter'); } catch {}
   });
   dialogEl.addEventListener('dragover', (e) => {
     e.preventDefault();
