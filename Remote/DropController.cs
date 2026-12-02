@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -211,6 +212,95 @@ public sealed class DropController
 
         if (state != null) DropChanged?.Invoke(state);
         return added.Count;
+    }
+
+    public async Task<int> AddPcPathsAsync(IEnumerable<string> rawPaths, string? batchId = null)
+    {
+        var list = rawPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        var directFiles = list.Where(File.Exists).ToList();
+        var dirs = list.Where(Directory.Exists).ToList();
+        string? sharedBatch = NormalizeBatchId(batchId) ?? (list.Count > 1 ? CreateId() : null);
+
+        int count = directFiles.Count > 0 ? AddPcFiles(directFiles, sharedBatch) : 0;
+
+        foreach (string dir in dirs)
+        {
+            string? zipPath = await BuildZipForFolderAsync(dir).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath))
+            {
+                count += AddPcFiles(new[] { zipPath }, sharedBatch);
+            }
+        }
+        return count;
+    }
+
+    private async Task<string?> BuildZipForFolderAsync(string dirPath)
+    {
+        try
+        {
+            string folderName = SanitizeFileName(new DirectoryInfo(dirPath).Name);
+            if (string.IsNullOrWhiteSpace(folderName)) folderName = "folder";
+            string outDir = Path.Combine(DropFolderPath, "_folders");
+            Directory.CreateDirectory(outDir);
+
+            string zipPath = Path.Combine(outDir, $"{folderName}.zip");
+            int suffix = 1;
+            while (File.Exists(zipPath))
+            {
+                zipPath = Path.Combine(outDir, $"{folderName} ({suffix++}).zip");
+            }
+
+            string uploadId = CreateId();
+            var files = new List<(string Full, string Rel, long Len)>();
+            long total = 0;
+            foreach (string full in Directory.EnumerateFiles(dirPath, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    long len = new FileInfo(full).Length;
+                    string rel = Path.GetRelativePath(dirPath, full).Replace('\\', '/');
+                    files.Add((full, rel, len));
+                    total += len;
+                }
+                catch { }
+            }
+
+            long copied = 0;
+            long lastTick = 0;
+            byte[] buf = new byte[256 * 1024];
+            NotifyProgress(uploadId, $"{folderName}.zip", 0, Math.Max(total, 1));
+
+            await using (var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None, 256 * 1024, useAsync: true))
+            using (var archive = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (var (full, rel, _) in files)
+                {
+                    ZipArchiveEntry entry = archive.CreateEntry($"{folderName}/{rel}", CompressionLevel.NoCompression);
+                    await using Stream entryStream = entry.Open();
+                    await using var src = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 256 * 1024, useAsync: true);
+                    int r;
+                    while ((r = await src.ReadAsync(buf).ConfigureAwait(false)) > 0)
+                    {
+                        await entryStream.WriteAsync(buf.AsMemory(0, r)).ConfigureAwait(false);
+                        copied += r;
+                        long now = Environment.TickCount64;
+                        if (now - lastTick >= 150)
+                        {
+                            lastTick = now;
+                            NotifyProgress(uploadId, $"{folderName}.zip", copied, Math.Max(total, 1));
+                        }
+                    }
+                }
+            }
+
+            NotifyProgress(uploadId, $"{folderName}.zip", Math.Max(total, 1), Math.Max(total, 1));
+            return zipPath;
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"DropController: folder zip failed: {ex.Message}");
+            return null;
+        }
     }
 
     public DropItemDto AddPcImageBytes(byte[] pngBytes, string extension = ".png", string? batchId = null)

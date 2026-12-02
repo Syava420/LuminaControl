@@ -31,6 +31,7 @@ public sealed class DropWindow : Window
     private Window? _dropCatcher;
     private DispatcherTimer? _dropGuardTimer;
     private bool _webInitStarted;
+    private bool _wendyUiVisible;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint { public int X; public int Y; }
@@ -222,8 +223,25 @@ public sealed class DropWindow : Window
             var core = _webView.CoreWebView2;
             core.WebMessageReceived += (_, args) =>
             {
-                if (args.TryGetWebMessageAsString() == "wendy-drag-enter")
+                string msg = args.TryGetWebMessageAsString();
+                if (msg == "wendy-drag-enter")
+                {
+                    _wendyUiVisible = true;
                     Dispatcher.BeginInvoke(ShowDropCatcher);
+                }
+                else if (msg == "lumina-drag-enter")
+                {
+                    _wendyUiVisible = false;
+                    Dispatcher.BeginInvoke(ShowDropCatcher);
+                }
+                else if (msg == "wendy-room-open")
+                {
+                    _wendyUiVisible = true;
+                }
+                else if (msg == "wendy-room-close")
+                {
+                    _wendyUiVisible = false;
+                }
             };
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
@@ -576,9 +594,9 @@ public sealed class DropWindow : Window
         HideDropCatcher();
         if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
         {
-            if (_remote.Server.IsWendyRoomActive) // WendyDrop bridge
+            string[] captured = files.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray();
+            if (_wendyUiVisible && _remote.Server.IsWendyRoomActive) // WendyDrop bridge
             {
-                string[] captured = files.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray();
                 if (captured.Length > 0)
                 {
                     _ = Task.Run(() => _remote.Server.WendyBridge.UploadLocalFilesAsync(captured));
@@ -591,8 +609,22 @@ public sealed class DropWindow : Window
             }
             else
             {
-                int count = _remote.Drop.AddPcFiles(files);
-                _statusText.Text = count > 0 ? $"Отправлено файлов: {count}" : "Выберите файлы (папки не поддерживаются)";
+                if (captured.Length > 0)
+                {
+                    _statusText.Text = $"Подготовка для LuminaDrop: {captured.Length}";
+                    _ = Task.Run(async () =>
+                    {
+                        int count = await _remote.Drop.AddPcPathsAsync(captured).ConfigureAwait(false);
+                        _ = Dispatcher.BeginInvoke(() =>
+                        {
+                            _statusText.Text = count > 0 ? $"Отправлено в LuminaDrop: {count}" : "Выберите файлы или папку";
+                        });
+                    });
+                }
+                else
+                {
+                    _statusText.Text = "Выберите файлы или папку";
+                }
             }
         }
     }
@@ -601,7 +633,7 @@ public sealed class DropWindow : Window
     {
         try { _dropGuardTimer?.Stop(); } catch { }
         try { _dropCatcher?.Hide(); } catch { }
-        try { _ = _webView?.CoreWebView2?.ExecuteScriptAsync("document.getElementById('wendyRoomShell')?.classList.remove('is-dragover');"); } catch { }
+        try { _ = _webView?.CoreWebView2?.ExecuteScriptAsync("document.getElementById('wendyRoomShell')?.classList.remove('is-dragover'); document.getElementById('dropChatShell')?.classList.remove('is-dragover');"); } catch { }
     }
 
     private bool IsCursorInsideContentHost()

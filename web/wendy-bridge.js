@@ -805,6 +805,10 @@ import {
     syncPolling();
   });
 
+  new MutationObserver(() => {
+    try { window.chrome?.webview?.postMessage(roomDialog.open ? 'wendy-room-open' : 'wendy-room-close'); } catch {}
+  }).observe(roomDialog, { attributes: true, attributeFilter: ['open'] });
+
   roomDialog.addEventListener('close', syncPolling);
 
   if (connDialog) {

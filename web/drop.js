@@ -451,7 +451,28 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
   });
 
   if (dropChatShell) {
-    dropChatShell.addEventListener('dragover', (e) => { e.preventDefault(); dropChatShell.classList.add('is-dragover'); });
+    const isLuminaFileDrag = (e) => {
+      const wendyDlg = document.getElementById('wendyRoomDialog');
+      if (wendyDlg?.open) return false;
+      const types = e.dataTransfer?.types;
+      return Boolean(types && (Array.from(types).includes('Files') || types.contains?.('Files')));
+    };
+    let lastLuminaDragNotify = 0;
+    dropChatShell.addEventListener('dragenter', (e) => {
+      if (!isLuminaFileDrag(e)) return;
+      e.preventDefault();
+      dropChatShell.classList.add('is-dragover');
+      const now = Date.now();
+      if (now - lastLuminaDragNotify > 180) {
+        lastLuminaDragNotify = now;
+        try { window.chrome?.webview?.postMessage('lumina-drag-enter'); } catch {}
+      }
+    });
+    dropChatShell.addEventListener('dragover', (e) => {
+      if (!isLuminaFileDrag(e)) return;
+      e.preventDefault();
+      dropChatShell.classList.add('is-dragover');
+    });
     dropChatShell.addEventListener('dragleave', () => dropChatShell.classList.remove('is-dragover'));
     dropChatShell.addEventListener('drop', (e) => {
       e.preventDefault();
