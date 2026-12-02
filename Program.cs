@@ -202,6 +202,10 @@ public static class Program
         findItem.Click += (s, e) => Application.Current?.Dispatcher?.Invoke(() => _mainWindow?.OpenFinderWindow());
         findItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
 
+        var adbShotItem = new System.Windows.Forms.ToolStripMenuItem("Скриншот телефона (ADB)");
+        adbShotItem.Click += (s, e) => _ = CapturePhoneScreenshotToClipboardFromTrayAsync();
+        adbShotItem.ForeColor = System.Drawing.Color.FromArgb(0xF3, 0xF4, 0xF6);
+
         var adminItem = new System.Windows.Forms.ToolStripMenuItem(
             StartupManager.IsElevated() ? "Перезапустить" : "Перезапустить от админа"
         );
@@ -220,6 +224,7 @@ public static class Program
         contextMenu.Items.Add(remoteItem);
         contextMenu.Items.Add(dropItem);
         contextMenu.Items.Add(findItem);
+        contextMenu.Items.Add(adbShotItem);
         if (_remoteManager != null)
         {
             RgbTrayMenu.AttachToMenu(contextMenu, _remoteManager.Rgb, OpenRgbEditorWindow);
@@ -320,6 +325,17 @@ public static class Program
         _mainWindow.Topmost = true;
         _mainWindow.Topmost = false;
         _mainWindow.Focus();
+    }
+
+    private static async System.Threading.Tasks.Task CapturePhoneScreenshotToClipboardFromTrayAsync()
+    {
+        if (_remoteManager == null) return;
+        var res = await _remoteManager.Adb.CaptureToClipboardOrDropAsync(_remoteManager.Drop).ConfigureAwait(false);
+
+        Application.Current?.Dispatcher?.BeginInvoke(() =>
+        {
+            _notifyIcon?.ShowBalloonTip(2500, "LuminaControl · ADB", res.Message, System.Windows.Forms.ToolTipIcon.Info);
+        });
     }
 
     private static void OpenRgbEditorWindow()

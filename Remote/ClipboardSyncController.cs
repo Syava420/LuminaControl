@@ -1,12 +1,15 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 
 namespace LuminaControl.Remote;
 
 /// <summary>
-/// Watches Windows clipboard changes and applies incoming text from the phone without echo loops.
+/// Watches Windows clipboard changes and applies incoming text/images from the phone without echo loops.
 /// </summary>
 public sealed class ClipboardSyncController : IDisposable
 {
@@ -21,6 +24,8 @@ public sealed class ClipboardSyncController : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
+    private static ClipboardSyncController? _activeInstance;
+
     private readonly Func<bool> _isEnabled;
     private readonly Action<string> _onLocalClipboardChanged;
     private HwndSource? _hwndSource;
@@ -32,6 +37,7 @@ public sealed class ClipboardSyncController : IDisposable
     {
         _isEnabled = isEnabled;
         _onLocalClipboardChanged = onLocalClipboardChanged;
+        Interlocked.Exchange(ref _activeInstance, this);
         Application.Current?.Dispatcher?.BeginInvoke(InitListener);
     }
 
@@ -92,25 +98,110 @@ public sealed class ClipboardSyncController : IDisposable
         if (_disposed || !_isEnabled() || string.IsNullOrEmpty(text) || text.Length > MaxSyncChars)
             return;
 
-        Application.Current?.Dispatcher?.BeginInvoke(() =>
+        TrySetTextWithRetry(text, suppressEcho: true, skipIfUnchanged: true);
+    }
+
+    public static bool TrySetTextWithRetry(string text, bool suppressEcho = true, bool skipIfUnchanged = false)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        var app = Application.Current;
+        if (app?.Dispatcher == null) return false;
+
+        bool RunOnDispatcher()
+        {
+            var inst = Volatile.Read(ref _activeInstance);
+            if (skipIfUnchanged && inst != null && string.Equals(text, inst._lastText, StringComparison.Ordinal))
+                return true;
+
+            if (suppressEcho && inst != null)
+            {
+                inst._lastText = text;
+                inst._suppressUntilMs = Environment.TickCount64 + 1000;
+            }
+
+            return ExecuteClipboardRetry(() => Clipboard.SetDataObject(text, true));
+        }
+
+        if (app.Dispatcher.CheckAccess())
+            return RunOnDispatcher();
+
+        return app.Dispatcher.Invoke(RunOnDispatcher);
+    }
+
+    public static bool TrySetImagePngWithRetry(byte[] pngBytes)
+    {
+        if (pngBytes == null || pngBytes.Length == 0) return false;
+        var app = Application.Current;
+        if (app?.Dispatcher == null) return false;
+
+        bool RunOnDispatcher()
         {
             try
             {
-                if (string.Equals(text, _lastText, StringComparison.Ordinal)) return;
-                _lastText = text;
-                _suppressUntilMs = Environment.TickCount64 + 900;
-                Clipboard.SetText(text);
+                var bitmap = new BitmapImage();
+                using (var decodeStream = new MemoryStream(pngBytes, writable: false))
+                {
+                    bitmap.BeginInit();
+                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.StreamSource = decodeStream;
+                    bitmap.EndInit();
+                    bitmap.Freeze();
+                }
+
+                var inst = Volatile.Read(ref _activeInstance);
+                if (inst != null)
+                {
+                    inst._suppressUntilMs = Environment.TickCount64 + 1000;
+                }
+
+                return ExecuteClipboardRetry(() =>
+                {
+                    var dataObj = new DataObject();
+                    dataObj.SetData(DataFormats.Bitmap, bitmap, autoConvert: true);
+                    dataObj.SetData("PNG", new MemoryStream(pngBytes, writable: false), autoConvert: false);
+                    Clipboard.SetDataObject(dataObj, true);
+                });
             }
-            catch
+            catch (Exception ex)
             {
+                Logger.Log($"ClipboardSync: TrySetImagePngWithRetry failed: {ex.Message}");
+                return false;
             }
-        });
+        }
+
+        if (app.Dispatcher.CheckAccess())
+            return RunOnDispatcher();
+
+        return app.Dispatcher.Invoke(RunOnDispatcher);
+    }
+
+    private static bool ExecuteClipboardRetry(Action action)
+    {
+        for (int attempt = 0; attempt < 6; attempt++)
+        {
+            try
+            {
+                action();
+                return true;
+            }
+            catch (COMException) when (attempt < 5)
+            {
+                Thread.Sleep(35);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"ClipboardSync: clipboard write error: {ex.Message}");
+                return false;
+            }
+        }
+        return false;
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        Interlocked.CompareExchange(ref _activeInstance, null, this);
         Application.Current?.Dispatcher?.BeginInvoke(() =>
         {
             try

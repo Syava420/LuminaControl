@@ -12,6 +12,7 @@ export function initAdbControl({ apiPost, showToast, haptic, onStateChange }) {
     lastMessage: ''
   };
   let connecting = false;
+  let capturingShot = false;
 
   function render(adb) {
     if (!adb) return;
@@ -76,6 +77,24 @@ export function initAdbControl({ apiPost, showToast, haptic, onStateChange }) {
     }
   }
 
+  async function captureScreenshot() {
+    if (capturingShot) {
+      showToast?.('Снимаем скриншот...');
+      return;
+    }
+
+    capturingShot = true;
+    showToast?.('Снимаем экран телефона...');
+    try {
+      const res = await apiPost('/api/adb/screenshot', {});
+      showToast?.(res?.message || (res?.ok ? 'Скриншот скопирован в буфер ПК' : 'Не удалось снять скриншот'));
+    } catch {
+      showToast?.('Ошибка связи при снятии скриншота');
+    } finally {
+      capturingShot = false;
+    }
+  }
+
   adbStatusBtn?.addEventListener('click', () => {
     haptic?.();
     connect();
@@ -86,6 +105,7 @@ export function initAdbControl({ apiPost, showToast, haptic, onStateChange }) {
   return {
     render,
     connect,
+    captureScreenshot,
     getState: () => currentState
   };
 }

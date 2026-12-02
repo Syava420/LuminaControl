@@ -304,10 +304,17 @@ public sealed class DropController
         }
     }
 
-    public DropItemDto AddPcImageBytes(byte[] pngBytes, string extension = ".png", string? batchId = null)
+    public DropItemDto AddPcImageBytes(
+        byte[] pngBytes,
+        string extension = ".png",
+        string? batchId = null,
+        string direction = "pc_to_phone",
+        string sender = "ПК",
+        string filePrefix = "clip")
     {
         Directory.CreateDirectory(DropFolderPath);
-        string desired = $"clip_{DateTime.Now:yyyyMMdd_HHmmss}{extension}";
+        string safePrefix = string.IsNullOrWhiteSpace(filePrefix) ? "clip" : filePrefix;
+        string desired = $"{safePrefix}_{DateTime.Now:yyyyMMdd_HHmmss}{extension}";
         DropStateDto state;
         DropItemDto dto;
         lock (_sync)
@@ -316,7 +323,7 @@ public sealed class DropController
             File.WriteAllBytes(finalPath, pngBytes);
             string finalName = Path.GetFileName(finalPath);
             var stored = new DropStoredItem(
-                CreateId(), "image", "pc_to_phone", "ПК", finalName, finalName, GetMimeType(finalName),
+                CreateId(), "image", direction, sender, finalName, finalName, GetMimeType(finalName),
                 pngBytes.LongLength, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 false, true, null, finalPath, NormalizeBatchId(batchId));
             (dto, state) = PrependItemLocked(stored);
@@ -403,18 +410,39 @@ public sealed class DropController
 
     public static bool TryCopyTextToPcClipboard(string text)
     {
-        if (string.IsNullOrEmpty(text)) return false;
-        try
+        return ClipboardSyncController.TrySetTextWithRetry(text, suppressEcho: true);
+    }
+
+    public bool TryCopyItemToPcClipboard(string itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return false;
+        string? localPath = null;
+        string? text = null;
+        bool isImage = false;
+        lock (_sync)
         {
-            var app = Application.Current;
-            if (app?.Dispatcher != null)
+            var found = _items.FirstOrDefault(x => string.Equals(x.Id, itemId, StringComparison.Ordinal));
+            if (found == null) return false;
+            localPath = found.LocalPath;
+            text = found.TextContent;
+            isImage = found.Previewable || string.Equals(found.Kind, "image", StringComparison.Ordinal);
+        }
+
+        if (isImage && !string.IsNullOrEmpty(localPath) && File.Exists(localPath))
+        {
+            try
             {
-                app.Dispatcher.Invoke(() => Clipboard.SetText(text));
-                return true;
+                byte[] bytes = File.ReadAllBytes(localPath);
+                return ClipboardSyncController.TrySetImagePngWithRetry(bytes);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"DropController: image clipboard error: {ex.Message}");
+                return false;
             }
         }
-        catch (Exception ex) { Logger.Log($"DropController: clipboard error: {ex.Message}"); }
-        return false;
+
+        return !string.IsNullOrEmpty(text) && TryCopyTextToPcClipboard(text);
     }
 
     public static bool TryOpenUrlOnPc(string? url)

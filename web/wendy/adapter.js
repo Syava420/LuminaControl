@@ -1,6 +1,8 @@
 /*
  * Bridge adapter separating WendyNative (Android) vs /api/wendy/* (PC HTTP) calls and clipboard helper.
  */
+import { copyTextReliable } from '/clipboard.js';
+
 export function makeAuthQuery(urlToken) {
   return (extra = '') => {
     const t = urlToken ? `token=${encodeURIComponent(urlToken)}` : '';
@@ -113,26 +115,6 @@ export function createWendyAdapter({ native, urlToken, pcFileInput, onStateChang
   };
 }
 
-export function copyWendyText(text, native) {
-  const val = String(text || '');
-  if (!val) return;
-  try {
-    if (native?.copyText?.(val) || window.LuminaNative?.copyText?.(val)) return;
-  } catch {}
-  try {
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(val).catch(() => {});
-      return;
-    }
-  } catch {}
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = val;
-    ta.setAttribute('readonly', '');
-    ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    ta.remove();
-  } catch {}
+export async function copyWendyText(text, native) {
+  return copyTextReliable(text, native);
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace LuminaControl.Remote;
@@ -332,17 +333,7 @@ public static class SystemInputController
     public static void SetClipboardText(string text)
     {
         if (text == null) return;
-        Application.Current?.Dispatcher?.InvokeAsync(() =>
-        {
-            try
-            {
-                Clipboard.SetText(text);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"SystemInputController: Clipboard.SetText failed: {ex.Message}");
-            }
-        });
+        _ = Task.Run(() => ClipboardSyncController.TrySetTextWithRetry(text, suppressEcho: true));
     }
 
     public static bool OpenUrl(string url)

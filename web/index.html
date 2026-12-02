@@ -445,6 +445,8 @@
               <span id="dropConnCountBadge" class="tg-menu-badge"></span>
             </button>
           </div>
+          <div class="tg-menu-sep pc-only-action"></div>
+          <button type="button" class="tg-menu-item pc-only-action" role="menuitem" data-menu-action="adb-screenshot">Скрин телефона (ADB)</button>
           <div class="tg-menu-sep"></div>
           <button type="button" class="tg-menu-item is-danger" role="menuitem" data-menu-action="clear-chat">Очистить переписку</button>
         </div>
@@ -764,6 +766,7 @@
           <p id="adbSettingsNote" class="muted-note">Автоподключение к телефону по локальной сети (порты 30000–45000).</p>
           <div class="axiom-edit-actions">
             <button id="adbConnectBtn" type="button" class="btn btn-accent btn-compact">Подключить ADB</button>
+            <button id="adbScreenshotBtn" type="button" class="btn btn-surface btn-compact">Скрин → буфер</button>
             <button id="adbOpenDevBtn" type="button" class="btn btn-surface btn-compact" hidden>Отладка</button>
           </div>
         </div>

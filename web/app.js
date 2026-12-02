@@ -515,14 +515,7 @@ async function requestAppRestart(elevated) {
       setTimeout(() => {
         reconnectDelay = 400;
         forceReconnect();
-        window.addEventListener('lumina-clipboard-out', (ev) => {
-  const clipText = ev?.detail?.text;
-  if (typeof clipText === 'string' && clipText.length > 0) {
-    sendWs({ type: 'clipboard_sync', text: clipText });
-  }
-});
-
-refreshHttpState();
+        refreshHttpState();
       }, 1500);
     } else {
       showToast(res?.error || 'Не удалось перезапустить пульт');
@@ -574,6 +567,7 @@ settingsApi = initSettings({
   onResetInput: handleResetInput,
   onRestartApp: requestAppRestart,
   onAdbConnect: () => adbApi?.connect(),
+  onAdbScreenshot: () => adbApi?.captureScreenshot(),
   syncSliderVisual,
   showToast,
   haptic
@@ -721,6 +715,7 @@ dropApi = initDrop({
   showToast,
   haptic,
   onBackToRemote: () => activateTab('remote'),
+  onCaptureAdbScreenshot: () => adbApi?.captureScreenshot(),
   onRequestConfirm: ({ title, desc, btnText, onConfirm }) => {
     pendingPowerAction = null;
     pendingConfirmCallback = onConfirm;
@@ -738,14 +733,7 @@ statusBtn.addEventListener('click', () => {
   sendWs({ type: 'reset_input' });
   reconnectDelay = 500;
   forceReconnect();
-  window.addEventListener('lumina-clipboard-out', (ev) => {
-  const clipText = ev?.detail?.text;
-  if (typeof clipText === 'string' && clipText.length > 0) {
-    sendWs({ type: 'clipboard_sync', text: clipText });
-  }
-});
-
-refreshHttpState();
+  refreshHttpState();
 });
 
 // Volume slider
@@ -895,14 +883,7 @@ function handleResume() {
   screenApi?.handleVisibilityChange();
   if (document.visibilityState === 'visible') {
     ensureAlive();
-    window.addEventListener('lumina-clipboard-out', (ev) => {
-  const clipText = ev?.detail?.text;
-  if (typeof clipText === 'string' && clipText.length > 0) {
-    sendWs({ type: 'clipboard_sync', text: clipText });
-  }
-});
-
-refreshHttpState();
+    refreshHttpState();
   }
 }
 
@@ -913,20 +894,15 @@ window.addEventListener('focus', handleResume);
 window.addEventListener('online', () => {
   reconnectDelay = 500;
   forceReconnect();
-  window.addEventListener('lumina-clipboard-out', (ev) => {
-  const clipText = ev?.detail?.text;
-  if (typeof clipText === 'string' && clipText.length > 0) {
-    sendWs({ type: 'clipboard_sync', text: clipText });
-  }
-});
-
-refreshHttpState();
+  refreshHttpState();
 });
 
 window.addEventListener('lumina-clipboard-out', (ev) => {
   const clipText = ev?.detail?.text;
   if (typeof clipText === 'string' && clipText.length > 0) {
-    sendWs({ type: 'clipboard_sync', text: clipText });
+    if (!sendWs({ type: 'clipboard_sync', text: clipText })) {
+      apiPost('/api/drop/clipboard', { text: clipText }).catch(() => {});
+    }
   }
 });
 

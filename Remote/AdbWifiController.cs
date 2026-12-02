@@ -10,6 +10,14 @@ using System.Threading.Tasks;
 
 namespace LuminaControl.Remote;
 
+public sealed record AdbScreenshotResult(
+    bool Ok,
+    bool CopiedToClipboard,
+    bool SavedToDrop,
+    string ItemId,
+    string Message
+);
+
 public sealed record AdbWifiStateDto(
     bool Available,
     bool Connected,
@@ -185,6 +193,99 @@ public sealed class AdbWifiController : IDisposable
 
     public Task<AdbWifiStateDto> ConnectAsync(string? overrideIp = null, CancellationToken ct = default)
         => ConnectAsync(overrideIp, isAuto: false, ct);
+
+    public async Task<(bool Ok, byte[]? PngBytes, string? Error)> CaptureScreenshotAsync(CancellationToken ct = default)
+    {
+        string? adbExe = ResolveAdbExePath();
+        if (adbExe == null)
+            return (false, null, "Файл adb.exe не найден на ПК");
+
+        var status = await RefreshStatusAsync(ct).ConfigureAwait(false);
+        if (!status.Connected)
+        {
+            status = await ConnectAsync(null, isAuto: false, ct).ConfigureAwait(false);
+            if (!status.Connected)
+                return (false, null, string.IsNullOrEmpty(status.LastMessage) ? "Телефон не подключён по Wi‑Fi ADB" : status.LastMessage);
+        }
+
+        string serialArg = !string.IsNullOrEmpty(status.DeviceEndpoint) ? $"-s {status.DeviceEndpoint} " : string.Empty;
+        try
+        {
+            var psi = new ProcessStartInfo(adbExe, $"{serialArg}exec-out screencap -p")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+
+            using var proc = Process.Start(psi);
+            if (proc == null)
+                return (false, null, "Не удалось запустить adb.exe");
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token, ct);
+            timeoutCts.CancelAfter(12000);
+
+            using var ms = new MemoryStream();
+            Task copyTask = proc.StandardOutput.BaseStream.CopyToAsync(ms, timeoutCts.Token);
+            Task<string> errTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+            try
+            {
+                await Task.WhenAll(copyTask, proc.WaitForExitAsync(timeoutCts.Token)).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return (false, null, "Таймаут снятия скриншота по ADB");
+            }
+
+            string stderr = (await errTask.ConfigureAwait(false)).Trim();
+            byte[] bytes = ms.ToArray();
+            bool validPng = bytes.Length > 32 &&
+                            bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
+            if (!validPng)
+            {
+                string detail = string.IsNullOrEmpty(stderr) ? "некорректные данные PNG" : stderr;
+                return (false, null, $"Не удалось снять скриншот: {detail}");
+            }
+
+            return (true, bytes, null);
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"AdbWifiController: CaptureScreenshotAsync failed: {ex.Message}");
+            return (false, null, $"Ошибка скриншота ADB: {ex.Message}");
+        }
+    }
+
+    public async Task<AdbScreenshotResult> CaptureToClipboardOrDropAsync(
+        DropController drop,
+        bool fallbackOnly = false,
+        CancellationToken ct = default)
+    {
+        var (ok, pngBytes, err) = await CaptureScreenshotAsync(ct).ConfigureAwait(false);
+        if (!ok || pngBytes == null)
+        {
+            return new AdbScreenshotResult(false, false, false, string.Empty, err ?? "Не удалось снять скриншот телефона");
+        }
+
+        bool copied = !fallbackOnly && ClipboardSyncController.TrySetImagePngWithRetry(pngBytes);
+        if (copied)
+        {
+            return new AdbScreenshotResult(true, true, false, string.Empty, "Скриншот телефона скопирован в буфер ПК (Ctrl+V)");
+        }
+
+        var item = drop.AddPcImageBytes(
+            pngBytes,
+            ".png",
+            null,
+            direction: "phone_to_pc",
+            sender: "Телефон",
+            filePrefix: "phone_screen"
+        );
+        return new AdbScreenshotResult(true, false, true, item.Id, "Буфер ПК недоступен — скриншот сохранён в LuminaDrop");
+    }
 
     private Task<AdbWifiStateDto> ConnectAsync(string? overrideIp, bool isAuto, CancellationToken ct)
     {

@@ -320,8 +320,11 @@ public sealed partial class RemoteServer
             }
             case "/api/drop/clipboard":
             {
+                string itemId = GetString(root, "itemId");
                 string text = GetString(root, "text");
-                bool ok = DropController.TryCopyTextToPcClipboard(text);
+                bool ok = !string.IsNullOrWhiteSpace(itemId)
+                    ? _drop.TryCopyItemToPcClipboard(itemId)
+                    : DropController.TryCopyTextToPcClipboard(text);
                 await HttpHelper.WriteJsonAsync(stream, ok ? 200 : 400, ok ? "OK" : "Bad Request", new { ok }, ct).ConfigureAwait(false);
                 return true;
             }

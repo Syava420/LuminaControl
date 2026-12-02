@@ -25,6 +25,13 @@ public sealed partial class RemoteServer
                 }, ct).ConfigureAwait(false);
                 return true;
             }
+            case "/api/adb/screenshot":
+            {
+                bool forceFallback = GetBool(root, "fallbackOnly");
+                var res = await _adb.CaptureToClipboardOrDropAsync(_drop, forceFallback, ct).ConfigureAwait(false);
+                await HttpHelper.WriteJsonAsync(stream, 200, "OK", res, ct).ConfigureAwait(false);
+                return true;
+            }
             case "/api/system/reset-input":
             {
                 foreach (var kv in _clients)

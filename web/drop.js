@@ -1,6 +1,7 @@
 import { createChatRenderer } from './drop-chat.js';
 import { createChatOverlays } from './drop-overlays.js';
 import { attachDialogLightDismissFallback } from './settings.js';
+import { copyTextReliable, extractClipboardFiles } from './clipboard.js';
 
 const MAX_CONCURRENT_UPLOADS = 3;
 const DEVICE_NAME_KEY = 'lumina_device_name';
@@ -13,7 +14,7 @@ function makeAvatarInitials(name) {
   return clean.slice(0, 2).toUpperCase();
 }
 
-export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToRemote }) {
+export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToRemote, onCaptureAdbScreenshot }) {
   const dropFileInput = document.getElementById('dropFileInput');
   const dropPickBtn = document.getElementById('dropPickBtn');
   const dropChatShell = document.getElementById('dropChatShell');
@@ -124,12 +125,14 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
     getMyDeviceName: () => myDeviceName,
     onCopyText: copyToPhoneClipboard,
     onCopyToPc: copyTextToPcClipboard,
+    onCopyItemToPc: copyItemToPcClipboard,
     onOpenUrlOnPc: openUrlOnPc,
     onShowFileQr: (fileId) => openQrModal({ fileId }),
     onDeleteItem: deleteItem,
     onOpenDeviceDialog: openDeviceDialog,
     onClearChat: requestClearChat,
-    onBackToRemote
+    onBackToRemote,
+    onCaptureAdbScreenshot
   });
   overlays.syncMenuState();
 
@@ -433,37 +436,19 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
 
   async function copyToPhoneClipboard(text) {
     if (!text) return;
-    try {
-      if (window.LuminaNative?.copyText?.(text)) {
-        showToast('Скопировано');
-        return;
-      }
-    } catch {}
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        showToast('Скопировано');
-        return;
-      }
-    } catch {}
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      ta.remove();
-      showToast(ok ? 'Скопировано' : 'Не удалось скопировать');
-    } catch {
-      showToast('Не удалось скопировать');
-    }
+    const ok = await copyTextReliable(text);
+    showToast(ok ? 'Скопировано' : 'Не удалось скопировать');
   }
 
   async function copyTextToPcClipboard(text) {
     if (!text) return;
     try { await postDropJson('/api/drop/clipboard', { text }); showToast('Отправлено в буфер ПК'); }
+    catch { showToast('Ошибка буфера ПК'); }
+  }
+
+  async function copyItemToPcClipboard(itemId) {
+    if (!itemId) return;
+    try { await postDropJson('/api/drop/clipboard', { itemId }); showToast('Изображение в буфере ПК'); }
     catch { showToast('Ошибка буфера ПК'); }
   }
 
@@ -566,8 +551,24 @@ export function initDrop({ token, showToast, haptic, onRequestConfirm, onBackToR
     }
   });
   dropTextInput?.addEventListener('paste', (e) => {
-    const files = e.clipboardData?.files;
-    if (files && files.length > 0) { e.preventDefault(); enqueueFiles(files); }
+    const files = extractClipboardFiles(e.clipboardData);
+    if (files.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      enqueueFiles(files);
+    }
+  });
+
+  document.addEventListener('paste', (e) => {
+    const panelDrop = document.getElementById('panel-drop');
+    const wendyDlg = document.getElementById('wendyRoomDialog');
+    if (!panelDrop || panelDrop.hidden || wendyDlg?.open) return;
+    if (e.target === dropTextInput) return;
+    const files = extractClipboardFiles(e.clipboardData);
+    if (files.length > 0) {
+      e.preventDefault();
+      enqueueFiles(files);
+    }
   });
 
   dropTextForm?.addEventListener('submit', (e) => { e.preventDefault(); submitTextMessage(); });

@@ -554,6 +554,31 @@ public sealed class DropWindow : Window
                         e.Handled = true;
                     }
                 }
+                else if (Clipboard.ContainsImage() && !(_webView?.IsKeyboardFocusWithin ?? false))
+                {
+                    BitmapSource? img = Clipboard.GetImage();
+                    if (img != null)
+                    {
+                        using var ms = new MemoryStream();
+                        var encoder = new PngBitmapEncoder();
+                        encoder.Frames.Add(BitmapFrame.Create(img));
+                        encoder.Save(ms);
+                        byte[] pngBytes = ms.ToArray();
+                        if (_remote.Server.IsWendyRoomActive)
+                        {
+                            string tempPng = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"wendy_clip_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
+                            File.WriteAllBytes(tempPng, pngBytes);
+                            _ = _remote.Server.WendyBridge.UploadLocalFilesAsync(new[] { tempPng });
+                            _statusText.Text = "Отправка скриншота в WendyDrop...";
+                        }
+                        else
+                        {
+                            _remote.Drop.AddPcImageBytes(pngBytes);
+                            _statusText.Text = "Вставлен скриншот";
+                        }
+                        e.Handled = true;
+                    }
+                }
             }
             catch { }
         }

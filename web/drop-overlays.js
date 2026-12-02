@@ -108,12 +108,14 @@ export function createChatOverlays({
   getMyDeviceName,
   onCopyText,
   onCopyToPc,
+  onCopyItemToPc,
   onOpenUrlOnPc,
   onShowFileQr,
   onDeleteItem,
   onOpenDeviceDialog,
   onClearChat,
-  onBackToRemote
+  onBackToRemote,
+  onCaptureAdbScreenshot
 }) {
   const connections = createConnectionsController({ token, haptic, showToast, isChatOnlyFn });
   const ctxDialog = document.getElementById('dropContextDialog');
@@ -198,6 +200,9 @@ export function createChatOverlays({
       addContextAction('Скачать', false, () => triggerFileDownload(primary));
       if (targets.length === 1 && isPhoto) {
         addContextAction('Открыть фото', false, () => openLightbox(primary.id));
+        if (!isChatOnlyFn()) {
+          addContextAction('В буфер ПК', false, () => onCopyItemToPc?.(primary.id));
+        }
       } else if (targets.length === 1 && !isChatOnlyFn()) {
         addContextAction('Открыть на ПК', false, () => {
           const url = `${location.origin}${buildDownloadUrl(primary.id, false)}`;
@@ -327,6 +332,7 @@ export function createChatOverlays({
     closeMoreMenu();
     const act = item.dataset.menuAction;
     if (act === 'device-name') onOpenDeviceDialog?.();
+    else if (act === 'adb-screenshot') onCaptureAdbScreenshot?.();
     else if (act === 'clear-chat') onClearChat?.();
 
     const nativeAct = item.dataset.nativeAction;

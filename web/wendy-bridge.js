@@ -12,6 +12,7 @@ import {
 } from '/wendy-actions.js';
 import { copyWendyText, createWendyAdapter } from '/wendy/adapter.js';
 import { createWendyRenderers } from '/wendy/render.js';
+import { extractClipboardFiles } from '/clipboard.js';
 
 (async function initWendyDropBridge() {
   const native = window.WendyNative || null;
@@ -222,7 +223,19 @@ import { createWendyRenderers } from '/wendy/render.js';
     onPrimaryFileAction: (m) => adapter.downloadFile(m.id, m.url, m.filename, false),
     onShareFile: isMobile ? (m) => adapter.shareFile(m.id, m.url, m.filename) : null,
     onRedownload: (m) => adapter.downloadFile(m.id, m.url, m.filename, true),
-    onCopyText: (t) => copyWendyText(t, native),
+    onCopyText: async (t) => {
+      const ok = await copyWendyText(t, native);
+      const toastEl = document.getElementById('toast');
+      if (toastEl && !roomDialog.open) {
+        toastEl.textContent = ok ? 'Скопировано' : 'Не удалось скопировать';
+        toastEl.hidden = false;
+        setTimeout(() => { toastEl.hidden = true; }, 1800);
+      } else if (els.roomSub) {
+        const prev = els.roomSub.textContent;
+        els.roomSub.textContent = ok ? 'скопировано в буфер ✓' : 'не удалось скопировать';
+        setTimeout(() => { if (els.roomSub && els.roomSub.textContent.includes('буфер')) els.roomSub.textContent = prev; }, 1600);
+      }
+    },
     onDelete: (m) => adapter.deleteMessage(m.id)
   });
 
@@ -464,9 +477,19 @@ import { createWendyRenderers } from '/wendy/render.js';
 
   attachDropZone(roomDialog, els.roomShell, uploadPcFiles);
   els.textInput?.addEventListener('paste', async (e) => {
-    const files = e.clipboardData?.files;
-    if (files && files.length > 0) {
+    const files = extractClipboardFiles(e.clipboardData);
+    if (files.length > 0) {
       e.preventDefault();
+      e.stopPropagation();
+      await uploadPcFiles(files);
+    }
+  });
+  roomDialog.addEventListener('paste', async (e) => {
+    if (!roomDialog.open || e.target === els.textInput) return;
+    const files = extractClipboardFiles(e.clipboardData);
+    if (files.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
       await uploadPcFiles(files);
     }
   });

@@ -58,6 +58,7 @@ public sealed partial class RemoteServer : IDisposable
             ["/touchpad.js"] = ("web.touchpad.js", "application/javascript; charset=utf-8"),
             ["/keyboard.js"] = ("web.keyboard.js", "application/javascript; charset=utf-8"),
             ["/settings.js"] = ("web.settings.js", "application/javascript; charset=utf-8"),
+            ["/clipboard.js"] = ("web.clipboard.js", "application/javascript; charset=utf-8"),
             ["/adb.js"] = ("web.adb.js", "application/javascript; charset=utf-8"),
             ["/finder-settings.js"] = ("web.finder-settings.js", "application/javascript; charset=utf-8"),
             ["/devices.js"] = ("web.devices.js", "application/javascript; charset=utf-8"),

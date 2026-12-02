@@ -70,6 +70,7 @@ export function initSettings({
   onResetInput,
   onRestartApp,
   onAdbConnect,
+  onAdbScreenshot,
   syncSliderVisual,
   showToast,
   haptic
@@ -89,6 +90,7 @@ export function initSettings({
   const adbSettingsBadge = document.getElementById('adbSettingsBadge');
   const adbSettingsNote = document.getElementById('adbSettingsNote');
   const adbConnectBtn = document.getElementById('adbConnectBtn');
+  const adbScreenshotBtn = document.getElementById('adbScreenshotBtn');
   const adbOpenDevBtn = document.getElementById('adbOpenDevBtn');
   const sensitivityRange = document.getElementById('sensitivityRange');
   const sensitivityValue = document.getElementById('sensitivityValue');
@@ -280,6 +282,10 @@ export function initSettings({
         ? 'Поиск порта...'
         : (isConnected ? 'Проверить ADB' : 'Подключить ADB');
     }
+
+    if (adbScreenshotBtn) {
+      adbScreenshotBtn.disabled = !isAvailable || isScanning;
+    }
   }
 
   settingsBtn.addEventListener('click', () => {
@@ -377,6 +383,11 @@ export function initSettings({
   adbConnectBtn?.addEventListener('click', () => {
     haptic();
     onAdbConnect?.();
+  });
+
+  adbScreenshotBtn?.addEventListener('click', () => {
+    haptic();
+    onAdbScreenshot?.();
   });
 
   adbOpenDevBtn?.addEventListener('click', () => {

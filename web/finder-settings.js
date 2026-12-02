@@ -1,3 +1,5 @@
+import { copyTextReliable } from './clipboard.js';
+
 export function initFinderSettings({ showToast, haptic }) {
   const card = document.getElementById('finderSettingsCard');
   if (!card || !window.LuminaFinder?.getStateJson) return;
@@ -70,39 +72,6 @@ export function initFinderSettings({ showToast, haptic }) {
     render();
     showToast?.('Код доступа сохранён');
   });
-
-  async function copyTextReliable(text) {
-    if (window.LuminaNative?.setClipboardText) {
-      try {
-        window.LuminaNative.setClipboardText(text);
-        return true;
-      } catch {}
-    }
-
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return true;
-      } catch {}
-    }
-
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      ta.style.pointerEvents = 'none';
-      document.body.appendChild(ta);
-      ta.select();
-      ta.setSelectionRange(0, text.length);
-      const ok = document.execCommand('copy');
-      ta.remove();
-      return ok;
-    } catch {
-      return false;
-    }
-  }
 
   copyUrlBtn?.addEventListener('click', async () => {
     haptic?.();
