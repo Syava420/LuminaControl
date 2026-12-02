@@ -452,7 +452,10 @@ import {
         const sizeTxt = formatBytes(activeMsg.size);
         const loadedTxt = activeMsg.loadedBytes > 0 ? formatBytes(activeMsg.loadedBytes) : '';
         const spanTxt = loadedTxt && sizeTxt ? `${loadedTxt} / ${sizeTxt}` : sizeTxt;
-        if (xferName) xferName.textContent = `${activeMsg.status === 'uploading' ? 'Отправка' : 'Загрузка'}: ${activeMsg.filename || 'файл'}`;
+        if (xferName) {
+          const actionLabel = activeMsg.stageText || (activeMsg.status === 'uploading' ? 'Отправка' : 'Загрузка');
+          xferName.textContent = `${actionLabel}: ${activeMsg.filename || 'файл'}`;
+        }
         if (xferSub) xferSub.textContent = [spanTxt, `${pct}%`].filter(Boolean).join(' · ');
         if (xferFill) xferFill.style.width = `${pct}%`;
       } else {
@@ -482,7 +485,8 @@ import {
           const sizeTxt = formatBytes(m.size);
           const loadedTxt = m.loadedBytes > 0 ? formatBytes(m.loadedBytes) : '';
           const progressLine = loadedTxt && sizeTxt ? `${loadedTxt} / ${sizeTxt}` : sizeTxt;
-          subEl.textContent = [progressLine, `${m.progress || 0}%`, 'отменить'].filter(Boolean).join(' · ');
+          const stagePrefix = m.stageText ? `${m.stageText} · ` : '';
+          subEl.textContent = `${stagePrefix}${[progressLine, `${m.progress || 0}%`, 'отменить'].filter(Boolean).join(' · ')}`;
         }
         const circleEl = rowEl.querySelector('.wendy-tg-circle');
         if (circleEl) circleEl.replaceChildren(createProgressRingEl(m.progress, '✕'));
@@ -591,7 +595,8 @@ import {
         if (isBusyFile) {
           const loadedTxt = m.loadedBytes > 0 ? formatBytes(m.loadedBytes) : '';
           const progressLine = loadedTxt && sizeTxt ? `${loadedTxt} / ${sizeTxt}` : sizeTxt;
-          metaLine = [progressLine, `${m.progress || 0}%`, 'отменить'].filter(Boolean).join(' · ');
+          const stagePrefix = m.stageText ? `${m.stageText} · ` : '';
+          metaLine = `${stagePrefix}${[progressLine, `${m.progress || 0}%`, 'отменить'].filter(Boolean).join(' · ')}`;
         } else {
           const stateTxt = m.downloaded ? (apk && isMobile ? 'установить' : 'готово') : extLabel;
           metaLine = [sizeTxt, stateTxt].filter(Boolean).join(' · ');

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -40,6 +41,7 @@ public sealed class WendyPcBridge : IDisposable
         public long timestamp { get; set; }
         public bool isMine { get; set; }
         public string status { get; set; } = "done"; // done | sending | uploading | downloading | error
+        public string stageText { get; set; } = "";
         public int progress { get; set; } = 100;
         public long loadedBytes { get; set; }
         public bool downloaded { get; set; }
@@ -467,39 +469,157 @@ public sealed class WendyPcBridge : IDisposable
     {
         if (string.IsNullOrEmpty(_targetIp)) return;
         _batchCancelRequested = false;
-        var expanded = new List<string>();
+
         foreach (string p in paths)
         {
+            if (_batchCancelRequested || string.IsNullOrEmpty(_targetIp)) break;
             if (File.Exists(p))
             {
-                expanded.Add(p);
+                string name = SanitizeFileName(Path.GetFileName(p));
+                long size = new FileInfo(p).Length;
+                await using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, useAsync: true);
+                await UploadStreamInternalAsync(fs, name, size, p).ConfigureAwait(false);
             }
             else if (Directory.Exists(p))
             {
-                try
-                {
-                    expanded.AddRange(Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories));
-                }
-                catch { }
+                await UploadDirectoryAsZipAsync(p).ConfigureAwait(false);
             }
-        }
-
-        foreach (string p in expanded)
-        {
-            if (_batchCancelRequested || string.IsNullOrEmpty(_targetIp) || !File.Exists(p)) break;
-            string name = SanitizeFileName(Path.GetFileName(p));
-            long size = new FileInfo(p).Length;
-            await using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, useAsync: true);
-            await UploadStreamInternalAsync(fs, name, size, p).ConfigureAwait(false);
             if (_batchCancelRequested) break;
         }
     }
 
-    public async Task<(bool Ok, string? Error)> UploadStreamInternalAsync(Stream source, string rawFileName, long sizeBytes, string localSourcePath = "")
+    private async Task UploadDirectoryAsZipAsync(string dirPath)
+    {
+        if (string.IsNullOrEmpty(_targetIp) || !Directory.Exists(dirPath)) return;
+        string folderName = SanitizeFileName(new DirectoryInfo(dirPath).Name);
+        if (string.IsNullOrWhiteSpace(folderName)) folderName = "folder";
+        string zipName = $"{folderName}.zip";
+        string id = Guid.NewGuid().ToString();
+
+        var fileList = new List<(string FullPath, string RelPath, long Size)>();
+        long totalBytes = 0;
+        try
+        {
+            foreach (string full in Directory.EnumerateFiles(dirPath, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    long len = new FileInfo(full).Length;
+                    string rel = Path.GetRelativePath(dirPath, full).Replace('\\', '/');
+                    fileList.Add((full, rel, len));
+                    totalBytes += len;
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        var msg = new WendyMsg
+        {
+            id = id,
+            sender = _nickname,
+            type = "file",
+            filename = zipName,
+            size = Math.Max(0, totalBytes),
+            loadedBytes = 0,
+            mimeType = "application/zip",
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            isMine = true,
+            status = "uploading",
+            stageText = "Подготовка папки",
+            progress = 0,
+            downloaded = false,
+            localPath = ""
+        };
+        UpsertAndSave(msg);
+        NotifyChanged();
+
+        var cts = new CancellationTokenSource();
+        _activeTransfers[id] = cts;
+        string tempDir = Path.Combine(Path.GetTempPath(), "lumina_wendy_zip");
+        Directory.CreateDirectory(tempDir);
+        string tempZipPath = Path.Combine(tempDir, $"{id}.zip");
+
+        try
+        {
+            long copiedTotal = 0;
+            long lastTick = 0;
+            byte[] buf = new byte[256 * 1024];
+
+            await using (var zipFs = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None, 256 * 1024, useAsync: true))
+            using (var archive = new ZipArchive(zipFs, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (var (full, rel, _) in fileList)
+                {
+                    cts.Token.ThrowIfCancellationRequested();
+                    string entryPath = $"{folderName}/{rel}";
+                    ZipArchiveEntry entry = archive.CreateEntry(entryPath, CompressionLevel.NoCompression);
+                    await using Stream entryStream = entry.Open();
+                    await using var srcFs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 256 * 1024, useAsync: true);
+                    int read;
+                    while ((read = await srcFs.ReadAsync(buf, cts.Token).ConfigureAwait(false)) > 0)
+                    {
+                        cts.Token.ThrowIfCancellationRequested();
+                        await entryStream.WriteAsync(buf.AsMemory(0, read), cts.Token).ConfigureAwait(false);
+                        copiedTotal += read;
+                        long tick = Environment.TickCount64;
+                        if (tick - lastTick >= 150)
+                        {
+                            lastTick = tick;
+                            msg.loadedBytes = copiedTotal;
+                            msg.progress = totalBytes > 0 ? (int)Math.Clamp(copiedTotal * 100L / totalBytes, 1, 99) : 50;
+                            NotifyChanged();
+                        }
+                    }
+                }
+            }
+
+            cts.Token.ThrowIfCancellationRequested();
+            long zipSize = new FileInfo(tempZipPath).Length;
+            msg.stageText = "";
+            msg.size = zipSize;
+            msg.loadedBytes = 0;
+            msg.progress = 0;
+            NotifyChanged();
+
+            await using var uploadStream = new FileStream(tempZipPath, FileMode.Open, FileAccess.Read, FileShare.Read, 256 * 1024, useAsync: true);
+            await UploadStreamInternalAsync(uploadStream, zipName, zipSize, "", id, cts).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            lock (_sync)
+            {
+                if (_messages.RemoveAll(m => m.id == id) > 0) PersistLocked();
+            }
+            NotifyChanged();
+        }
+        catch (Exception ex)
+        {
+            msg.stageText = "";
+            msg.status = "error";
+            _error = $"Не удалось упаковать {folderName}: {ex.Message}";
+            UpsertAndSave(msg);
+            NotifyChanged();
+        }
+        finally
+        {
+            _activeTransfers.TryRemove(id, out _);
+            cts.Dispose();
+            try { if (File.Exists(tempZipPath)) File.Delete(tempZipPath); } catch { }
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> UploadStreamInternalAsync(
+        Stream source,
+        string rawFileName,
+        long sizeBytes,
+        string localSourcePath = "",
+        string? existingMsgId = null,
+        CancellationTokenSource? existingCts = null)
     {
         if (string.IsNullOrEmpty(_targetIp)) return (false, "not_connected");
         string safeName = SanitizeFileName(rawFileName);
-        string id = Guid.NewGuid().ToString();
+        string id = string.IsNullOrEmpty(existingMsgId) ? Guid.NewGuid().ToString() : existingMsgId;
 
         if (_isHostingRoom)
         {
@@ -529,25 +649,29 @@ public sealed class WendyPcBridge : IDisposable
 
         string baseUrl = $"http://{_targetIp}:{_targetPort}";
 
-        var msg = new WendyMsg
+        WendyMsg msg;
+        lock (_sync)
         {
-            id = id,
-            sender = _nickname,
-            type = "file",
-            filename = safeName,
-            size = Math.Max(0, sizeBytes),
-            mimeType = GuessMime(safeName),
-            timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            isMine = true,
-            status = "uploading",
-            progress = 0,
-            downloaded = !string.IsNullOrEmpty(localSourcePath) && File.Exists(localSourcePath),
-            localPath = localSourcePath
-        };
+            msg = _messages.FirstOrDefault(m => m.id == id) ?? new WendyMsg();
+        }
+        msg.id = id;
+        msg.sender = _nickname;
+        msg.type = "file";
+        msg.filename = safeName;
+        msg.size = Math.Max(0, sizeBytes);
+        msg.loadedBytes = 0;
+        msg.mimeType = GuessMime(safeName);
+        if (msg.timestamp == 0) msg.timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        msg.isMine = true;
+        msg.status = "uploading";
+        msg.stageText = "";
+        msg.progress = 0;
+        msg.downloaded = !string.IsNullOrEmpty(localSourcePath) && File.Exists(localSourcePath);
+        msg.localPath = localSourcePath;
         UpsertAndSave(msg);
         NotifyChanged();
 
-        var cts = new CancellationTokenSource();
+        var cts = existingCts ?? new CancellationTokenSource();
         _activeTransfers[id] = cts;
 
         try
@@ -618,8 +742,11 @@ public sealed class WendyPcBridge : IDisposable
         }
         finally
         {
-            _activeTransfers.TryRemove(id, out _);
-            cts.Dispose();
+            if (existingCts == null)
+            {
+                _activeTransfers.TryRemove(id, out _);
+                cts.Dispose();
+            }
         }
     }
 
@@ -1249,7 +1376,7 @@ public sealed class WendyPcBridge : IDisposable
     {
         id = m.id, sender = m.sender, type = m.type, text = m.text, filename = m.filename,
         size = m.size, loadedBytes = m.loadedBytes, url = m.url, mimeType = m.mimeType, timestamp = m.timestamp,
-        isMine = m.isMine, status = m.status, progress = m.progress, downloaded = m.downloaded, localPath = m.localPath
+        isMine = m.isMine, status = m.status, stageText = m.stageText, progress = m.progress, downloaded = m.downloaded, localPath = m.localPath
     };
 
     private void NotifyChanged() => StateChanged?.Invoke();
