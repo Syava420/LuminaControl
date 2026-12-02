@@ -3,6 +3,7 @@
  * Safe no-op on external chatOnly browsers without WendyDrop bridge access.
  */
 import {
+  attachDropZone,
   attachEdgeBackSwipe,
   attachMessageContextMenu,
   attachMessageSwipe,
@@ -643,7 +644,19 @@ import {
 
   async function uploadPcFiles(fileList) {
     const files = Array.from(fileList || []).filter(Boolean);
-    for (const file of files) {
+    if (!files.length) return;
+    if (roomErrBanner) {
+      roomErrBanner.hidden = true;
+      roomErrBanner.textContent = '';
+    }
+    const prevSub = roomSub?.textContent || '';
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (roomSub) {
+        roomSub.textContent = files.length > 1
+          ? `отправка ${i + 1}/${files.length}: ${file.name}…`
+          : `отправка: ${file.name}…`;
+      }
       try {
         const res = await fetch(`/api/wendy/upload${authQuery()}`, {
           method: 'POST',
@@ -653,9 +666,16 @@ import {
           },
           body: file
         });
-        if (!res.ok && roomErrBanner) {
-          roomErrBanner.hidden = false;
-          roomErrBanner.textContent = `Не удалось отправить ${file.name} (HTTP ${res.status})`;
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const j = await res.json();
+            if (j?.error) detail = `${detail} (${j.error})`;
+          } catch {}
+          if (roomErrBanner) {
+            roomErrBanner.hidden = false;
+            roomErrBanner.textContent = `Не удалось отправить ${file.name}: ${detail}`;
+          }
         }
       } catch (err) {
         if (roomErrBanner) {
@@ -664,6 +684,9 @@ import {
         }
       }
       await adapter.refreshState();
+    }
+    if (roomSub && roomSub.textContent.startsWith('отправка')) {
+      roomSub.textContent = prevSub;
     }
   }
 
@@ -674,16 +697,7 @@ import {
     await uploadPcFiles(files);
   });
 
-  const handleDropFiles = async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.dataTransfer?.files?.length) {
-      await uploadPcFiles(e.dataTransfer.files);
-    }
-  };
-  roomDialog?.addEventListener('dragenter', (e) => { e.preventDefault(); e.stopPropagation(); });
-  roomDialog?.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
-  roomDialog?.addEventListener('drop', handleDropFiles);
+  attachDropZone(roomDialog, roomShell, uploadPcFiles);
   textInput?.addEventListener('paste', async (e) => {
     const files = e.clipboardData?.files;
     if (files && files.length > 0) {

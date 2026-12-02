@@ -115,7 +115,9 @@ internal static class HttpHelper
         }
 
         bool isStreamingUpload = string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) &&
-                                 string.Equals(path, "/api/drop/upload", StringComparison.Ordinal);
+                                 (string.Equals(path, "/api/drop/upload", StringComparison.Ordinal) ||
+                                  string.Equals(path, "/api/wendy/upload", StringComparison.Ordinal) ||
+                                  string.Equals(path, "/upload", StringComparison.Ordinal));
 
         byte[] body = [];
         byte[] initialBodyBytes = [];

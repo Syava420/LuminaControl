@@ -386,3 +386,44 @@ export function attachMessageContextMenu(shellEl, callbacks) {
 
   return { open, close, isOpen: () => !menu.hidden };
 }
+
+export function attachDropZone(dialogEl, shellEl, onFiles) {
+  if (!dialogEl || typeof onFiles !== 'function') return;
+  let dragDepth = 0;
+  const setHighlight = (on) => shellEl?.classList.toggle('is-dragover', Boolean(on));
+  const extractFiles = (dt) => {
+    if (!dt) return [];
+    if (dt.files?.length) return Array.from(dt.files);
+    if (dt.items?.length) {
+      return Array.from(dt.items).filter((it) => it.kind === 'file').map((it) => it.getAsFile()).filter(Boolean);
+    }
+    return [];
+  };
+  dialogEl.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth += 1;
+    setHighlight(true);
+  });
+  dialogEl.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  });
+  dialogEl.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) setHighlight(false);
+  });
+  dialogEl.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth = 0;
+    setHighlight(false);
+    const files = extractFiles(e.dataTransfer);
+    if (files.length) await onFiles(files);
+  });
+  window.addEventListener('dragover', (e) => { if (dialogEl.open) e.preventDefault(); });
+  window.addEventListener('drop', (e) => { if (dialogEl.open) e.preventDefault(); });
+}

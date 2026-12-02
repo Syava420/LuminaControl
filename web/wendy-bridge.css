@@ -136,6 +136,11 @@
   background: radial-gradient(circle at 80% 15%, rgba(45, 92, 224, 0.08), transparent 55%), #0b0e14;
 }
 
+.wendy-room-shell.is-dragover {
+  outline: 2px dashed rgba(99, 102, 241, 0.85);
+  outline-offset: -6px;
+}
+
 .wendy-room-head {
   display: flex;
   align-items: center;
