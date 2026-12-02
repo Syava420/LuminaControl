@@ -9,8 +9,7 @@ const app = initializeApp({ databaseURL: DB_URL });
 const db = getDatabase(app);
 
 const el = (id) => document.getElementById(id);
-const statusDot = el('statusDot');
-const deviceSub = el('deviceSub');
+const statusGlyph = el('statusGlyph');
 const switchDeviceBtn = el('switchDeviceBtn');
 const loginCard = el('loginCard');
 const consoleView = el('consoleView');
@@ -124,6 +123,36 @@ function renderSavedDevices() {
   }));
 }
 
+function setCmdStatus(text, tone = 'neutral') {
+  cmdToast.textContent = text;
+  cmdToast.dataset.tone = tone;
+}
+
+async function copyTextReliable(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function fmtTime(ms) {
   if (!ms) return '—';
   return new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -148,16 +177,17 @@ function renderSnapshot(data) {
   if (currentCode) saveDeviceEntry(currentCode, devName);
 
   deviceTitle.textContent = devName;
-  deviceSub.textContent = info.online ? `${devName} · в сети` : `${devName} · привязан`;
 
   const ringing = Boolean(status.ringing);
-  statusDot.className = ringing ? 'dot is-ringing' : (info.online ? 'dot is-online' : 'dot');
+  if (statusGlyph) {
+    statusGlyph.className = ringing ? 'locator-glyph is-ringing' : (info.online ? 'locator-glyph is-online' : 'locator-glyph');
+  }
   ringBadge.textContent = ringing ? 'Сирена и вспышка активны' : (info.online ? 'В сети · готов к поиску' : 'Ожидание отклика устройства');
   ringStartBtn.hidden = ringing;
   ringStopBtn.hidden = !ringing;
 
   const batt = status.batteryPct ?? loc?.batteryPct ?? -1;
-  batteryPill.textContent = batt >= 0 ? `${batt}% заряда` : '—%';
+  batteryPill.textContent = batt >= 0 ? `${batt}%` : '—%';
   updatedPill.textContent = fmtTime(status.updatedAtMs || info.updatedAtMs);
 
   const errText = status.lastError || '';
@@ -192,6 +222,11 @@ function renderSnapshot(data) {
     el('photoWrap').hidden = false;
     el('photoLabel').textContent = `Снимок (${photo.facing === 'front' ? 'передняя' : 'задняя'}) · ${fmtTime(photo.timestampMs)}`;
     el('photoPreview').src = photo.dataUrl;
+    const pLink = el('photoDownloadLink');
+    if (pLink) {
+      pLink.href = photo.dataUrl;
+      pLink.hidden = false;
+    }
   }
   if (audio && audio.ok && audio.dataUrl) {
     hasMedia = true;
@@ -199,6 +234,11 @@ function renderSnapshot(data) {
     el('audioTimeLabel').textContent = `Аудио ${audio.durationSec || 5} сек · ${fmtTime(audio.timestampMs)}`;
     const player = el('audioPlayer');
     if (player.src !== audio.dataUrl) player.src = audio.dataUrl;
+    const aLink = el('audioDownloadLink');
+    if (aLink) {
+      aLink.href = audio.dataUrl;
+      aLink.hidden = false;
+    }
   }
   el('mediaEmpty').hidden = hasMedia;
   if (hasMedia) {
@@ -224,7 +264,7 @@ async function connectWithCode(rawCode) {
   loginCard.hidden = true;
   consoleView.hidden = false;
   switchDeviceBtn.hidden = false;
-  cmdToast.textContent = 'Подключено';
+  setCmdStatus('Готово', 'neutral');
 
   onValue(activeRoomRef, (snap) => {
     renderSnapshot(snap.val());
@@ -234,10 +274,11 @@ async function connectWithCode(rawCode) {
   });
 }
 
-async function sendCommand(type, extra = {}) {
+async function sendCommand(type, extra = {}, triggerBtn = null) {
   if (!currentRoomKey) return;
   const cmdId = `web_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  cmdToast.textContent = 'Отправка…';
+  setCmdStatus('Отправка…', 'neutral');
+  if (triggerBtn) triggerBtn.disabled = true;
   try {
     await set(ref(db, `phones/${currentRoomKey}/command`), {
       type,
@@ -245,9 +286,11 @@ async function sendCommand(type, extra = {}) {
       createdAtMs: Date.now(),
       ...extra
     });
-    cmdToast.textContent = 'Команда доставлена';
+    setCmdStatus('Команда отправлена', 'ok');
   } catch (err) {
-    cmdToast.textContent = `Ошибка: ${err?.message || err}`;
+    setCmdStatus(`Ошибка: ${err?.message || err}`, 'err');
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
   }
 }
 
@@ -276,18 +319,16 @@ cancelSwitchBtn.addEventListener('click', () => {
 
 el('copyCoordsBtn')?.addEventListener('click', async () => {
   if (!lastCoordsStr) return;
-  try {
-    await navigator.clipboard.writeText(lastCoordsStr);
-    cmdToast.textContent = 'Координаты скопированы';
-  } catch {}
+  const ok = await copyTextReliable(lastCoordsStr);
+  setCmdStatus(ok ? 'Координаты скопированы' : 'Не удалось скопировать', ok ? 'ok' : 'err');
 });
 
-ringStartBtn.addEventListener('click', () => sendCommand('ring_start'));
-ringStopBtn.addEventListener('click', () => sendCommand('ring_stop'));
-el('locateBtn').addEventListener('click', () => sendCommand('locate'));
-el('photoBackBtn').addEventListener('click', () => sendCommand('photo_back'));
-el('photoFrontBtn').addEventListener('click', () => sendCommand('photo_front'));
-el('audioBtn').addEventListener('click', () => sendCommand('audio', { durationSec: 5 }));
+ringStartBtn.addEventListener('click', () => sendCommand('ring_start', {}, ringStartBtn));
+ringStopBtn.addEventListener('click', () => sendCommand('ring_stop', {}, ringStopBtn));
+el('locateBtn').addEventListener('click', (e) => sendCommand('locate', {}, e.currentTarget));
+el('photoBackBtn').addEventListener('click', (e) => sendCommand('photo_back', {}, e.currentTarget));
+el('photoFrontBtn').addEventListener('click', (e) => sendCommand('photo_front', {}, e.currentTarget));
+el('audioBtn').addEventListener('click', (e) => sendCommand('audio', { durationSec: 5 }, e.currentTarget));
 
 // Auto-connect from URL hash `#k=...` or saved device without prompting again.
 const hashMatch = location.hash.match(/k=([^&]+)/);
