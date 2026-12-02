@@ -182,6 +182,7 @@ import {
   let prevStatus = 'idle';
   let viewerTarget = null;
   let pollTimer = null;
+  let pollIntervalMs = 0;
 
   const adapter = {
     getState() {
@@ -223,6 +224,10 @@ import {
     deleteMessage(id) {
       if (native) native.deleteMessage?.(id);
       else apiJson('/api/wendy/delete', { id }).then(() => adapter.refreshState());
+    },
+    cancelTransfer(id) {
+      if (!native) apiJson('/api/wendy/cancel', { id }).then(() => adapter.refreshState());
+      else adapter.deleteMessage(id);
     },
     async sendText(text) {
       if (native) return Boolean(native.sendText?.(text));
@@ -484,7 +489,8 @@ import {
         const apk = isApkFile(m.filename);
         circle.className = `wendy-tg-circle${m.downloaded ? (apk ? ' is-apk' : ' is-ready') : ''}`;
         if (isBusyFile) {
-          circle.appendChild(createProgressRingEl(m.progress, m.status === 'uploading' ? '↑' : '↓'));
+          circle.appendChild(createProgressRingEl(m.progress, '✕'));
+          circle.title = 'Нажмите, чтобы отменить';
         } else if (m.downloaded) {
           circle.appendChild(createSvgIcon(getFileIconKind(m.filename, m.mimeType), 20));
           circle.title = apk && isMobile ? 'Установить APK' : 'Открыть файл';
@@ -495,6 +501,10 @@ import {
 
         const triggerFileAction = () => {
           triggerHaptic(10);
+          if (isBusyFile) {
+            adapter.cancelTransfer(m.id);
+            return;
+          }
           if (!m.downloaded && isImageFile(m.filename, m.mimeType)) openViewer(m);
           else adapter.downloadFile(m.id, m.url, m.filename, false);
         };
@@ -523,10 +533,16 @@ import {
         sub.className = `wendy-tg-sub${m.downloaded ? ' is-ready' : ''}`;
         const extLabel = getFileExtBadge(m.filename);
         const sizeTxt = formatBytes(m.size);
-        const stateTxt = isBusyFile
-          ? `${m.progress || 0}%`
-          : (m.downloaded ? (apk && isMobile ? 'установить' : 'готово') : extLabel);
-        sub.textContent = [sizeTxt, stateTxt].filter(Boolean).join(' · ');
+        let metaLine = '';
+        if (isBusyFile) {
+          const loadedTxt = m.loadedBytes > 0 ? formatBytes(m.loadedBytes) : '';
+          const progressLine = loadedTxt && sizeTxt ? `${loadedTxt} / ${sizeTxt}` : sizeTxt;
+          metaLine = [progressLine, `${m.progress || 0}%`, 'отменить'].filter(Boolean).join(' · ');
+        } else {
+          const stateTxt = m.downloaded ? (apk && isMobile ? 'установить' : 'готово') : extLabel;
+          metaLine = [sizeTxt, stateTxt].filter(Boolean).join(' · ');
+        }
+        sub.textContent = metaLine;
         const tm = document.createElement('span');
         tm.className = 'wendy-msg-time';
         tm.textContent = formatTime(m.timestamp);
@@ -568,17 +584,24 @@ import {
       roomDialog.showModal();
     }
     prevStatus = state.status;
+    syncPolling();
   }
 
   function syncPolling() {
     if (native) return;
     const pcConnDlg = document.getElementById('wendyPcConnDialog');
     const needed = Boolean(connDialog?.open || roomDialog.open || pcConnDlg?.open);
-    if (needed && !pollTimer) {
-      pollTimer = setInterval(() => adapter.refreshState(), 900);
+    const hasBusy = Array.isArray(cachedPcState?.messages) &&
+      cachedPcState.messages.some((m) => m.status === 'uploading' || m.status === 'downloading');
+    const desiredMs = hasBusy ? 350 : 900;
+    if (needed && (!pollTimer || pollIntervalMs !== desiredMs)) {
+      if (pollTimer) clearInterval(pollTimer);
+      pollIntervalMs = desiredMs;
+      pollTimer = setInterval(() => adapter.refreshState(), desiredMs);
     } else if (!needed && pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
+      pollIntervalMs = 0;
     }
   }
 

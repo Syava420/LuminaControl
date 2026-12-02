@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -211,10 +210,11 @@ public sealed class DropWindow : Window
             var core = _webView.CoreWebView2;
             core.WebMessageReceived += (_, args) =>
             {
-                if (args.TryGetWebMessageAsString() == "wendy-drag-enter")
-                {
+                string msg = args.TryGetWebMessageAsString();
+                if (msg == "wendy-drag-enter")
                     Dispatcher.BeginInvoke(ShowDropCatcher);
-                }
+                else if (msg == "wendy-drag-leave")
+                    Dispatcher.BeginInvoke(HideDropCatcher);
             };
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
@@ -564,13 +564,21 @@ public sealed class DropWindow : Window
     private void OnWindowDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
+        HideDropCatcher();
         if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
         {
             if (_remote.Server.IsWendyRoomActive) // WendyDrop bridge
             {
-                var prepared = PrepareWendyPaths(files);
-                _ = _remote.Server.WendyBridge.UploadLocalFilesAsync(prepared);
-                _statusText.Text = prepared.Count > 0 ? $"Отправка в WendyDrop: {prepared.Count}" : "Выберите файлы или папку";
+                string[] captured = files.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray();
+                if (captured.Length > 0)
+                {
+                    _ = Task.Run(() => _remote.Server.WendyBridge.UploadLocalFilesAsync(captured));
+                    _statusText.Text = $"Отправка в WendyDrop: {captured.Length}";
+                }
+                else
+                {
+                    _statusText.Text = "Выберите файлы или папку";
+                }
             }
             else
             {
@@ -580,32 +588,10 @@ public sealed class DropWindow : Window
         }
     }
 
-    private static List<string> PrepareWendyPaths(IEnumerable<string> rawPaths)
+    private void HideDropCatcher()
     {
-        var result = new List<string>();
-        foreach (string p in rawPaths)
-        {
-            if (File.Exists(p))
-            {
-                result.Add(p);
-                continue;
-            }
-            if (Directory.Exists(p))
-            {
-                try
-                {
-                    string folderName = new DirectoryInfo(p).Name;
-                    string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "lumina_wendy_zip");
-                    Directory.CreateDirectory(tempDir);
-                    string zipPath = System.IO.Path.Combine(tempDir, $"{folderName}.zip");
-                    if (File.Exists(zipPath)) File.Delete(zipPath);
-                    ZipFile.CreateFromDirectory(p, zipPath, CompressionLevel.Fastest, includeBaseDirectory: true);
-                    result.Add(zipPath);
-                }
-                catch { }
-            }
-        }
-        return result;
+        try { _dropCatcher?.Hide(); } catch { }
+        try { _ = _webView?.CoreWebView2?.ExecuteScriptAsync("document.getElementById('wendyRoomShell')?.classList.remove('is-dragover');"); } catch { }
     }
 
     private void ShowDropCatcher()
@@ -617,7 +603,7 @@ public sealed class DropWindow : Window
             {
                 WindowStyle = WindowStyle.None,
                 AllowsTransparency = true,
-                Background = new SolidColorBrush(Color.FromArgb(14, 99, 102, 241)),
+                Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
                 ShowInTaskbar = false,
                 ResizeMode = ResizeMode.NoResize,
                 AllowDrop = true,
@@ -625,12 +611,14 @@ public sealed class DropWindow : Window
             };
             _dropCatcher.DragEnter += OnWindowDragEnter;
             _dropCatcher.DragOver += OnWindowDragOver;
-            _dropCatcher.DragLeave += (_, _) => _dropCatcher?.Hide();
-            _dropCatcher.Drop += (s, e) =>
+            _dropCatcher.DragLeave += (_, _) => HideDropCatcher();
+            _dropCatcher.Deactivated += (_, _) => HideDropCatcher();
+            _dropCatcher.PreviewMouseMove += (_, ev) =>
             {
-                _dropCatcher?.Hide();
-                OnWindowDrop(s, e);
+                if (ev.LeftButton != MouseButtonState.Pressed && ev.RightButton != MouseButtonState.Pressed)
+                    HideDropCatcher();
             };
+            _dropCatcher.Drop += OnWindowDrop;
         }
 
         Point topLeft = _contentHost.PointToScreen(new Point(0, 0));

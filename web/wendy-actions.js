@@ -460,13 +460,17 @@ export function attachDropZone(dialogEl, shellEl, onFiles) {
     e.preventDefault();
     e.stopPropagation();
     dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) setHighlight(false);
+    if (dragDepth === 0) {
+      setHighlight(false);
+      try { window.chrome?.webview?.postMessage('wendy-drag-leave'); } catch {}
+    }
   });
   dialogEl.addEventListener('drop', async (e) => {
     e.preventDefault();
     e.stopPropagation();
     dragDepth = 0;
     setHighlight(false);
+    try { window.chrome?.webview?.postMessage('wendy-drag-leave'); } catch {}
     const files = await extractFiles(e.dataTransfer);
     if (files.length) {
       await onFiles(files);

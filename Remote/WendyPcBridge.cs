@@ -41,6 +41,7 @@ public sealed class WendyPcBridge : IDisposable
         public bool isMine { get; set; }
         public string status { get; set; } = "done"; // done | sending | uploading | downloading | error
         public int progress { get; set; } = 100;
+        public long loadedBytes { get; set; }
         public bool downloaded { get; set; }
         public string localPath { get; set; } = "";
     }
@@ -67,6 +68,7 @@ public sealed class WendyPcBridge : IDisposable
     private ClientWebSocket? _ws;
     private CancellationTokenSource? _wsCts;
     private readonly SemaphoreSlim _wsSendLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeTransfers = new();
     private int _connectGeneration;
     private string _targetIp = "";
     private int _targetPort;
@@ -407,12 +409,33 @@ public sealed class WendyPcBridge : IDisposable
     public void DeleteMessage(string id)
     {
         if (string.IsNullOrWhiteSpace(id)) return;
+        CancelTransfer(id);
         lock (_sync)
         {
             int removed = _messages.RemoveAll(m => m.id == id);
             if (removed > 0) PersistLocked();
         }
         NotifyChanged();
+    }
+
+    public void CancelTransfer(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        if (_activeTransfers.TryRemove(id, out var cts))
+        {
+            try { cts.Cancel(); } catch { }
+        }
+        bool changed = false;
+        lock (_sync)
+        {
+            int removed = _messages.RemoveAll(m => m.id == id && m.status is "uploading" or "downloading");
+            if (removed > 0)
+            {
+                PersistLocked();
+                changed = true;
+            }
+        }
+        if (changed) NotifyChanged();
     }
 
     public void ClearHistory()
@@ -430,9 +453,26 @@ public sealed class WendyPcBridge : IDisposable
     public async Task UploadLocalFilesAsync(IEnumerable<string> paths)
     {
         if (string.IsNullOrEmpty(_targetIp)) return;
+        var expanded = new List<string>();
         foreach (string p in paths)
         {
-            if (!File.Exists(p)) continue;
+            if (File.Exists(p))
+            {
+                expanded.Add(p);
+            }
+            else if (Directory.Exists(p))
+            {
+                try
+                {
+                    expanded.AddRange(Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories));
+                }
+                catch { }
+            }
+        }
+
+        foreach (string p in expanded)
+        {
+            if (string.IsNullOrEmpty(_targetIp) || !File.Exists(p)) continue;
             string name = SanitizeFileName(Path.GetFileName(p));
             long size = new FileInfo(p).Length;
             await using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, useAsync: true);
@@ -492,40 +532,32 @@ public sealed class WendyPcBridge : IDisposable
         UpsertAndSave(msg);
         NotifyChanged();
 
+        var cts = new CancellationTokenSource();
+        _activeTransfers[id] = cts;
+
         try
         {
-            using var form = new MultipartFormDataContent();
-            form.Add(new StringContent(id), "id");
-            form.Add(new StringContent(_nickname), "sender");
-            form.Add(new StringContent(safeName), "filename");
-
-            var progressStream = new ProgressReadStream(source, sizeBytes, pct =>
+            var progressStream = new ProgressReadStream(source, sizeBytes, (pct, loaded) =>
             {
-                if (msg.progress != pct)
+                if (msg.progress != pct || Math.Abs(loaded - msg.loadedBytes) >= 128 * 1024)
                 {
                     msg.progress = pct;
+                    msg.loadedBytes = loaded;
                     NotifyChanged();
                 }
             });
             var streamContent = new StreamContent(progressStream, 65536);
             streamContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
             if (sizeBytes >= 0) streamContent.Headers.ContentLength = sizeBytes;
-            streamContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
-            {
-                Name = "\"file\"",
-                FileName = $"\"{BuildAsciiFileName(safeName)}\"",
-                FileNameStar = safeName
-            };
-            form.Add(streamContent);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/upload?filename={Uri.EscapeDataString(safeName)}");
             req.Headers.Add("X-Filename", Uri.EscapeDataString(safeName));
             req.Headers.Add("X-Sender", Uri.EscapeDataString(_nickname));
             req.Headers.Add("X-Message-Id", id);
-            req.Content = form;
+            req.Content = streamContent;
 
-            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+            string body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}");
 
             string finalUrl = $"{baseUrl}/files/{Uri.EscapeDataString(safeName)}";
@@ -544,12 +576,22 @@ public sealed class WendyPcBridge : IDisposable
 
             msg.filename = safeName;
             msg.size = finalSize;
+            msg.loadedBytes = finalSize;
             msg.url = finalUrl;
             msg.status = "done";
             msg.progress = 100;
             UpsertAndSave(msg);
             NotifyChanged();
             return (true, null);
+        }
+        catch (OperationCanceledException)
+        {
+            lock (_sync)
+            {
+                if (_messages.RemoveAll(m => m.id == id) > 0) PersistLocked();
+            }
+            NotifyChanged();
+            return (false, "canceled");
         }
         catch (Exception ex)
         {
@@ -558,6 +600,11 @@ public sealed class WendyPcBridge : IDisposable
             UpsertAndSave(msg);
             NotifyChanged();
             return (false, ex.Message);
+        }
+        finally
+        {
+            _activeTransfers.TryRemove(id, out _);
+            cts.Dispose();
         }
     }
 
@@ -1186,7 +1233,7 @@ public sealed class WendyPcBridge : IDisposable
     private static WendyMsg CloneMsg(WendyMsg m) => new()
     {
         id = m.id, sender = m.sender, type = m.type, text = m.text, filename = m.filename,
-        size = m.size, url = m.url, mimeType = m.mimeType, timestamp = m.timestamp,
+        size = m.size, loadedBytes = m.loadedBytes, url = m.url, mimeType = m.mimeType, timestamp = m.timestamp,
         isMine = m.isMine, status = m.status, progress = m.progress, downloaded = m.downloaded, localPath = m.localPath
     };
 
@@ -1207,15 +1254,15 @@ public sealed class WendyPcBridge : IDisposable
     {
         private readonly Stream _inner;
         private readonly long _total;
-        private readonly Action<int> _onPercent;
+        private readonly Action<int, long> _onProgress;
         private long _read;
         private long _lastTick;
 
-        public ProgressReadStream(Stream inner, long total, Action<int> onPercent)
+        public ProgressReadStream(Stream inner, long total, Action<int, long> onProgress)
         {
             _inner = inner;
             _total = total;
-            _onPercent = onPercent;
+            _onProgress = onProgress;
         }
 
         public override bool CanRead => true;
@@ -1241,10 +1288,10 @@ public sealed class WendyPcBridge : IDisposable
             if (n <= 0 || _total <= 0) return;
             _read += n;
             long tick = Environment.TickCount64;
-            if (tick - _lastTick >= 100)
+            if (tick - _lastTick >= 150)
             {
                 _lastTick = tick;
-                _onPercent((int)Math.Clamp(_read * 100L / _total, 1, 99));
+                _onProgress((int)Math.Clamp(_read * 100L / _total, 1, 99), _read);
             }
         }
         public override long Seek(long offset, SeekOrigin origin) => _inner.CanSeek ? _inner.Seek(offset, origin) : throw new NotSupportedException();
