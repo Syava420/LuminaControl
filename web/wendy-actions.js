@@ -444,33 +444,45 @@ export function attachDropZone(dialogEl, shellEl, onFiles) {
     if (collected.length) return collected;
     return dt.files?.length ? Array.from(dt.files) : [];
   };
-  dialogEl.addEventListener('dragenter', (e) => {
+  const isFileDrag = (e) => {
+    const types = e.dataTransfer?.types;
+    return Boolean(types && (Array.from(types).includes('Files') || types.contains?.('Files')));
+  };
+  let lastEnterNotify = 0;
+  const notifyNativeDrag = (e) => {
+    if (!dialogEl.open || !isFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
-    dragDepth += 1;
     setHighlight(true);
-    try { window.chrome?.webview?.postMessage('wendy-drag-enter'); } catch {}
+    const now = Date.now();
+    if (now - lastEnterNotify > 180) {
+      lastEnterNotify = now;
+      try { window.chrome?.webview?.postMessage('wendy-drag-enter'); } catch {}
+    }
+  };
+  dialogEl.addEventListener('dragenter', (e) => {
+    if (!isFileDrag(e)) return;
+    dragDepth += 1;
+    notifyNativeDrag(e);
   });
   dialogEl.addEventListener('dragover', (e) => {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   });
   dialogEl.addEventListener('dragleave', (e) => {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) {
-      setHighlight(false);
-      try { window.chrome?.webview?.postMessage('wendy-drag-leave'); } catch {}
-    }
+    if (dragDepth === 0) setHighlight(false);
   });
   dialogEl.addEventListener('drop', async (e) => {
     e.preventDefault();
     e.stopPropagation();
     dragDepth = 0;
     setHighlight(false);
-    try { window.chrome?.webview?.postMessage('wendy-drag-leave'); } catch {}
     const files = await extractFiles(e.dataTransfer);
     if (files.length) {
       await onFiles(files);
@@ -482,6 +494,7 @@ export function attachDropZone(dialogEl, shellEl, onFiles) {
       }
     }
   });
-  window.addEventListener('dragover', (e) => { if (dialogEl.open) e.preventDefault(); });
-  window.addEventListener('drop', (e) => { if (dialogEl.open) e.preventDefault(); });
+  document.addEventListener('dragenter', notifyNativeDrag);
+  window.addEventListener('dragover', (e) => { if (dialogEl.open && isFileDrag(e)) e.preventDefault(); });
+  window.addEventListener('drop', (e) => { if (dialogEl.open && isFileDrag(e)) e.preventDefault(); });
 }

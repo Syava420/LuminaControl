@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using LuminaControl.Remote.Rgb;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -27,7 +29,17 @@ public sealed class DropWindow : Window
     private Ellipse _statusDot = null!;
     private Window? _qrPopup;
     private Window? _dropCatcher;
+    private DispatcherTimer? _dropGuardTimer;
     private bool _webInitStarted;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X; public int Y; }
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint lpPoint);
 
     public DropWindow(RemoteManager remote, Action? onOpenFinder = null)
     {
@@ -210,11 +222,8 @@ public sealed class DropWindow : Window
             var core = _webView.CoreWebView2;
             core.WebMessageReceived += (_, args) =>
             {
-                string msg = args.TryGetWebMessageAsString();
-                if (msg == "wendy-drag-enter")
+                if (args.TryGetWebMessageAsString() == "wendy-drag-enter")
                     Dispatcher.BeginInvoke(ShowDropCatcher);
-                else if (msg == "wendy-drag-leave")
-                    Dispatcher.BeginInvoke(HideDropCatcher);
             };
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
@@ -590,8 +599,23 @@ public sealed class DropWindow : Window
 
     private void HideDropCatcher()
     {
+        try { _dropGuardTimer?.Stop(); } catch { }
         try { _dropCatcher?.Hide(); } catch { }
         try { _ = _webView?.CoreWebView2?.ExecuteScriptAsync("document.getElementById('wendyRoomShell')?.classList.remove('is-dragover');"); } catch { }
+    }
+
+    private bool IsCursorInsideContentHost()
+    {
+        if (_contentHost == null || !IsVisible || !GetCursorPos(out NativePoint pt))
+            return false;
+        Point topLeft = _contentHost.PointToScreen(new Point(0, 0));
+        var source = PresentationSource.FromVisual(this);
+        double dpiX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+        double dpiY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+        double widthPx = _contentHost.ActualWidth * dpiX;
+        double heightPx = _contentHost.ActualHeight * dpiY;
+        return pt.X >= topLeft.X && pt.X <= topLeft.X + widthPx &&
+               pt.Y >= topLeft.Y && pt.Y <= topLeft.Y + heightPx;
     }
 
     private void ShowDropCatcher()
@@ -605,20 +629,29 @@ public sealed class DropWindow : Window
                 AllowsTransparency = true,
                 Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
                 ShowInTaskbar = false,
+                ShowActivated = false,
+                Focusable = false,
                 ResizeMode = ResizeMode.NoResize,
                 AllowDrop = true,
                 Owner = this
             };
             _dropCatcher.DragEnter += OnWindowDragEnter;
             _dropCatcher.DragOver += OnWindowDragOver;
-            _dropCatcher.DragLeave += (_, _) => HideDropCatcher();
-            _dropCatcher.Deactivated += (_, _) => HideDropCatcher();
-            _dropCatcher.PreviewMouseMove += (_, ev) =>
+            _dropCatcher.DragLeave += (_, _) =>
             {
-                if (ev.LeftButton != MouseButtonState.Pressed && ev.RightButton != MouseButtonState.Pressed)
+                if (!IsCursorInsideContentHost())
                     HideDropCatcher();
             };
             _dropCatcher.Drop += OnWindowDrop;
+
+            _dropGuardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _dropGuardTimer.Tick += (_, _) =>
+            {
+                bool lDown = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+                bool rDown = (GetAsyncKeyState(0x02) & 0x8000) != 0;
+                if ((!lDown && !rDown) || !IsCursorInsideContentHost())
+                    HideDropCatcher();
+            };
         }
 
         Point topLeft = _contentHost.PointToScreen(new Point(0, 0));
@@ -630,5 +663,6 @@ public sealed class DropWindow : Window
         _dropCatcher.Width = _contentHost.ActualWidth;
         _dropCatcher.Height = _contentHost.ActualHeight;
         if (!_dropCatcher.IsVisible) _dropCatcher.Show();
+        _dropGuardTimer?.Start();
     }
 }
