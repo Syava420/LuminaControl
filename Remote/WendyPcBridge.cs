@@ -87,6 +87,7 @@ public sealed class WendyPcBridge : IDisposable
     private bool _disposed;
 
     public event Action? StateChanged;
+    public event Action<string, string>? IncomingNotification;
 
     public bool IsRoomActive => !string.IsNullOrEmpty(_targetIp) && _status is "connecting" or "connected" or "reconnecting";
 
@@ -172,8 +173,9 @@ public sealed class WendyPcBridge : IDisposable
             id = id, sender = sender, type = "text", text = text,
             mimeType = "text/plain", timestamp = ts, isMine = false, status = "done", progress = 100
         };
-        UpsertAndSave(msg);
+        bool added = UpsertAndSave(msg);
         NotifyChanged();
+        if (added) IncomingNotification?.Invoke($"WendyDrop · {sender}", text);
     }
 
     private void OnHostIncomingFile(string id, string sender, string filename, long size, string localPath)
@@ -185,8 +187,9 @@ public sealed class WendyPcBridge : IDisposable
             timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             isMine = false, status = "done", progress = 100, downloaded = true, localPath = localPath
         };
-        UpsertAndSave(msg);
+        bool added = UpsertAndSave(msg);
         NotifyChanged();
+        if (added) IncomingNotification?.Invoke($"WendyDrop · {sender}", $"Файл: {filename}");
     }
 
     public string GetNickname() => _nickname;
@@ -1139,8 +1142,13 @@ public sealed class WendyPcBridge : IDisposable
                 var parsed = ParseWireMsg(root);
                 if (parsed != null)
                 {
-                    UpsertAndSave(parsed);
+                    bool added = UpsertAndSave(parsed);
                     NotifyChanged();
+                    if (added && !parsed.isMine)
+                    {
+                        string body = parsed.type == "file" ? $"Файл: {parsed.filename}" : parsed.text;
+                        IncomingNotification?.Invoke($"WendyDrop · {parsed.sender}", body);
+                    }
                 }
             }
         }
@@ -1180,18 +1188,20 @@ public sealed class WendyPcBridge : IDisposable
         return new WendyMsg { id = id, sender = sender, type = "text", text = text, mimeType = "text/plain", timestamp = ts, isMine = sender == _nickname };
     }
 
-    private void UpsertAndSave(WendyMsg msg)
+    private bool UpsertAndSave(WendyMsg msg)
     {
         lock (_sync)
         {
-            UpsertMessageLocked(msg);
+            bool added = UpsertMessageLocked(msg);
             PersistLocked();
+            return added;
         }
     }
 
-    private void UpsertMessageLocked(WendyMsg msg)
+    private bool UpsertMessageLocked(WendyMsg msg)
     {
         int idx = _messages.FindIndex(m => m.id == msg.id);
+        bool added = false;
         if (idx >= 0)
         {
             var prev = _messages[idx];
@@ -1202,9 +1212,14 @@ public sealed class WendyPcBridge : IDisposable
         else
         {
             bool dup = _messages.Any(m => m.sender == msg.sender && m.type == msg.type && m.text == msg.text && m.filename == msg.filename && Math.Abs(m.timestamp - msg.timestamp) < 1500);
-            if (!dup) _messages.Add(msg);
+            if (!dup)
+            {
+                _messages.Add(msg);
+                added = true;
+            }
         }
         while (_messages.Count > 250) _messages.RemoveAt(0);
+        return added;
     }
 
     private void RefreshDownloadedFlagsLocked()

@@ -103,6 +103,22 @@ public static class Program
 
             // 5. Setup System Tray Icon & Monitor Power Watcher on main UI STA loop
             SetupTrayIcon(app);
+            _remoteManager.Server.WendyBridge.IncomingNotification += (title, body) =>
+            {
+                try
+                {
+                    Application.Current?.Dispatcher?.BeginInvoke(() =>
+                    {
+                        _notifyIcon?.ShowBalloonTip(
+                            4000,
+                            string.IsNullOrWhiteSpace(title) ? "WendyDrop" : title,
+                            string.IsNullOrWhiteSpace(body) ? "Новое сообщение" : body,
+                            System.Windows.Forms.ToolTipIcon.Info
+                        );
+                    });
+                }
+                catch { }
+            };
             _monitorPowerWatcher = new MonitorPowerWatcher(displayOn =>
                 _remoteManager?.Rgb.HandleSystemDisplayPowerChanged(displayOn));
 
@@ -210,6 +226,7 @@ public static class Program
         contextMenu.Items.Add(adminItem);
         contextMenu.Items.Add(exitItem);
 
+        _notifyIcon.BalloonTipClicked += (s, e) => Application.Current?.Dispatcher?.Invoke(() => _mainWindow?.OpenDropWindow());
         _notifyIcon.ContextMenuStrip = contextMenu;
         Logger.Log("Tray icon initialized");
     }
