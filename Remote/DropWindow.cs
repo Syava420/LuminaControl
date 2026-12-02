@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -557,9 +559,9 @@ public sealed class DropWindow : Window
         {
             if (_remote.Server.IsWendyRoomActive) // WendyDrop bridge
             {
-                var valid = files.Where(File.Exists).ToList();
-                _ = _remote.Server.WendyBridge.UploadLocalFilesAsync(valid);
-                _statusText.Text = valid.Count > 0 ? $"Отправка в WendyDrop: {valid.Count}" : "Выберите файлы";
+                var prepared = PrepareWendyPaths(files);
+                _ = _remote.Server.WendyBridge.UploadLocalFilesAsync(prepared);
+                _statusText.Text = prepared.Count > 0 ? $"Отправка в WendyDrop: {prepared.Count}" : "Выберите файлы или папку";
             }
             else
             {
@@ -567,5 +569,33 @@ public sealed class DropWindow : Window
                 _statusText.Text = count > 0 ? $"Отправлено файлов: {count}" : "Выберите файлы (папки не поддерживаются)";
             }
         }
+    }
+
+    private static List<string> PrepareWendyPaths(IEnumerable<string> rawPaths)
+    {
+        var result = new List<string>();
+        foreach (string p in rawPaths)
+        {
+            if (File.Exists(p))
+            {
+                result.Add(p);
+                continue;
+            }
+            if (Directory.Exists(p))
+            {
+                try
+                {
+                    string folderName = new DirectoryInfo(p).Name;
+                    string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "lumina_wendy_zip");
+                    Directory.CreateDirectory(tempDir);
+                    string zipPath = System.IO.Path.Combine(tempDir, $"{folderName}.zip");
+                    if (File.Exists(zipPath)) File.Delete(zipPath);
+                    ZipFile.CreateFromDirectory(p, zipPath, CompressionLevel.Fastest, includeBaseDirectory: true);
+                    result.Add(zipPath);
+                }
+                catch { }
+            }
+        }
+        return result;
     }
 }

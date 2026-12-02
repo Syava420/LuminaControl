@@ -467,7 +467,15 @@ export function attachDropZone(dialogEl, shellEl, onFiles) {
     dragDepth = 0;
     setHighlight(false);
     const files = await extractFiles(e.dataTransfer);
-    if (files.length) await onFiles(files);
+    if (files.length) {
+      await onFiles(files);
+    } else {
+      const errBanner = document.getElementById('wendyRoomErrBanner');
+      if (errBanner) {
+        errBanner.hidden = false;
+        errBanner.textContent = 'Папка пуста или не читается здесь — перетащи папку на верхнюю панель LuminaDrop (где «Папка / Найти»).';
+      }
+    }
   });
   window.addEventListener('dragover', (e) => { if (dialogEl.open) e.preventDefault(); });
   window.addEventListener('drop', (e) => { if (dialogEl.open) e.preventDefault(); });
