@@ -39,16 +39,21 @@ public sealed class AdbWifiController : IDisposable
     private const int PortConnectTimeoutMs = 220;
     private const int AutoConnectCooldownMs = 15000;
     private const int PollIntervalMs = 10000;
+    private const int ScreenshotPollIntervalMs = 2500;
 
     private readonly RemoteConfig _config;
     private readonly object _sync = new();
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly Timer _pollTimer;
+    private readonly Timer _screenshotTimer;
 
     private AdbWifiStateDto _state;
     private Task<AdbWifiStateDto>? _inflightConnect;
     private int _lastKnownPort;
     private long _lastAutoAttemptTickMs;
+    private string _lastSeenScreenshotPath = string.Empty;
+    private bool _screenshotBaselineInitialized;
+    private int _screenshotPollBusy;
     private bool _disposed;
 
     public event Action<AdbWifiStateDto>? StateChanged;
@@ -80,6 +85,7 @@ public sealed class AdbWifiController : IDisposable
         );
 
         _pollTimer = new Timer(_ => _ = PollStatusAsync(), null, PollIntervalMs, PollIntervalMs);
+        _screenshotTimer = new Timer(_ => _ = PollNewPhoneScreenshotAsync(), null, ScreenshotPollIntervalMs, ScreenshotPollIntervalMs);
 
         _ = Task.Run(async () =>
         {
@@ -720,6 +726,103 @@ public sealed class AdbWifiController : IDisposable
         }
     }
 
+    private async Task PollNewPhoneScreenshotAsync()
+    {
+        if (_disposed || Interlocked.CompareExchange(ref _screenshotPollBusy, 1, 0) != 0)
+            return;
+
+        try
+        {
+            AdbWifiStateDto st = CurrentState;
+            if (!st.Available || !st.Connected || st.Scanning || string.IsNullOrEmpty(st.DeviceEndpoint))
+                return;
+
+            string? adbExe = ResolveAdbExePath();
+            if (adbExe == null)
+                return;
+
+            string cmd = $"-s {st.DeviceEndpoint} shell \"ls -1t /sdcard/Pictures/Screenshots/* /sdcard/DCIM/Screenshots/* 2>/dev/null | head -n 1\"";
+            var (exitCode, output) = await RunAdbCommandAsync(adbExe, cmd, 2000, _disposeCts.Token).ConfigureAwait(false);
+            if (exitCode != 0 || string.IsNullOrWhiteSpace(output))
+                return;
+
+            string latestPath = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+            if (string.IsNullOrEmpty(latestPath) ||
+                latestPath.Contains("/.pending-", StringComparison.OrdinalIgnoreCase) ||
+                !(latestPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                  latestPath.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                  latestPath.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                  latestPath.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            if (!_screenshotBaselineInitialized)
+            {
+                _lastSeenScreenshotPath = latestPath;
+                _screenshotBaselineInitialized = true;
+                return;
+            }
+
+            if (string.Equals(latestPath, _lastSeenScreenshotPath, StringComparison.Ordinal))
+                return;
+
+            _lastSeenScreenshotPath = latestPath;
+            await Task.Delay(180, _disposeCts.Token).ConfigureAwait(false);
+
+            byte[]? imageBytes = await ReadRemoteFileBytesAsync(adbExe, st.DeviceEndpoint, latestPath, _disposeCts.Token).ConfigureAwait(false);
+            if (imageBytes == null || imageBytes.Length < 64)
+                return;
+
+            if (ClipboardSyncController.TrySetImagePngWithRetry(imageBytes))
+            {
+                Logger.Log($"AdbWifiController: auto-copied phone screenshot to PC clipboard ({latestPath})");
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Logger.Log($"AdbWifiController: screenshot poll error: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _screenshotPollBusy, 0);
+        }
+    }
+
+    private static async Task<byte[]?> ReadRemoteFileBytesAsync(string adbExe, string endpoint, string remotePath, CancellationToken ct)
+    {
+        try
+        {
+            string escaped = remotePath.Replace("\"", "\\\"");
+            var psi = new ProcessStartInfo(adbExe, $"-s {endpoint} exec-out cat \"{escaped}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+
+            using var proc = Process.Start(psi);
+            if (proc == null) return null;
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(8000);
+
+            using var ms = new MemoryStream();
+            await Task.WhenAll(
+                proc.StandardOutput.BaseStream.CopyToAsync(ms, timeoutCts.Token),
+                proc.WaitForExitAsync(timeoutCts.Token)
+            ).ConfigureAwait(false);
+
+            return proc.ExitCode == 0 ? ms.ToArray() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private AdbWifiStateDto UpdateState(Func<AdbWifiStateDto, AdbWifiStateDto> updater)
     {
         AdbWifiStateDto next;
@@ -747,6 +850,7 @@ public sealed class AdbWifiController : IDisposable
             _disposed = true;
         }
         try { _pollTimer.Dispose(); } catch { }
+        try { _screenshotTimer.Dispose(); } catch { }
         try { _disposeCts.Cancel(); } catch { }
         try { _disposeCts.Dispose(); } catch { }
     }
