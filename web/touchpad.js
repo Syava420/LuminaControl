@@ -247,10 +247,13 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensu
     startCentroid = { ...prevCentroid };
 
     if (activePointers.size === 2) {
+      gestureStartTime = now;
       startPinchDist = getTwoFingerDistance();
       prevPinchDist = startPinchDist;
       const rect = touchpad.getBoundingClientRect();
-      startedInBottomZone = rect.height > 0 && startCentroid.y >= rect.top + rect.height * 0.56;
+      const isLandscape = window.innerWidth > window.innerHeight;
+      const zoneRatio = isLandscape ? 0.45 : 0.54;
+      startedInBottomZone = rect.height > 0 && startCentroid.y >= rect.top + rect.height * zoneRatio;
     } else if (activePointers.size === 1) {
       startedInBottomZone = false;
     }
@@ -310,18 +313,16 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensu
       const gestureMs = performance.now() - gestureStartTime;
 
       if (!multiMode) {
+        const upDominant = totalDy < 0 && Math.abs(totalDy) > Math.abs(totalDx) * 1.15;
+        const canAxiomBack = axiomEnabled && upDominant && (startedInBottomZone || gestureMs < 320);
+
         if (Math.abs(totalPinchDelta) > 18 && Math.abs(totalPinchDelta) > Math.hypot(totalDx, totalDy) * 1.25) {
           multiMode = 'pinch';
-        } else if (
-          axiomEnabled &&
-          totalDy < -24 &&
-          Math.abs(totalDy) > Math.abs(totalDx) * 1.35 &&
-          (startedInBottomZone || (totalDy < -64 && gestureMs < 260))
-        ) {
+        } else if (canAxiomBack && totalDy <= -20) {
           multiMode = 'axiom-back';
         } else if (!axiomEnabled && Math.abs(totalDx) > 28 && Math.abs(totalDx) > Math.abs(totalDy) * 1.5) {
           multiMode = 'swipe-x';
-        } else if (Math.abs(totalDy) > 10) {
+        } else if (Math.abs(totalDy) > 10 && !(canAxiomBack && totalDy > -20)) {
           multiMode = 'scroll';
         }
       }
@@ -336,7 +337,7 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensu
           showPadBadge(zoomStep > 0 ? 'Масштаб +' : 'Масштаб −');
         }
       } else if (multiMode === 'axiom-back') {
-        if (!multiSwipeTriggered && totalDy <= -54) {
+        if (!multiSwipeTriggered && totalDy <= -42) {
           multiSwipeTriggered = true;
           sendKey('alt_left', '← Назад');
         }
