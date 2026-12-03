@@ -4,7 +4,7 @@ const SINGLE_TAP_WINDOW_MS = 230;
 const DOUBLE_TAP_HOLD_MS = 220;
 const LONG_PRESS_DRAG_MS = 340;
 
-export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, haptic, onDoubleTap }) {
+export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensureAlive, haptic, onDoubleTap }) {
   const touchpad = document.getElementById('touchpad');
   const gestureBadge = document.getElementById('touchpadBadge');
   const dragLockBtn = document.getElementById('dragLockBtn');
@@ -24,6 +24,35 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
   let accumPinch = 0;
   let prevPinchDist = 0;
   let startPinchDist = 0;
+  let pendingMoveDx = 0;
+  let pendingMoveDy = 0;
+  let moveRafId = 0;
+  let startedInBottomZone = false;
+
+  function flushPendingMove() {
+    if (moveRafId) {
+      cancelAnimationFrame(moveRafId);
+      moveRafId = 0;
+    }
+    if (pendingMoveDx !== 0 || pendingMoveDy !== 0) {
+      const dx = pendingMoveDx;
+      const dy = pendingMoveDy;
+      pendingMoveDx = 0;
+      pendingMoveDy = 0;
+      sendWs({ type: 'mouse_move', dx, dy });
+    }
+  }
+
+  function queueMouseMove(dx, dy) {
+    pendingMoveDx += dx;
+    pendingMoveDy += dy;
+    if (!moveRafId) {
+      moveRafId = requestAnimationFrame(() => {
+        moveRafId = 0;
+        flushPendingMove();
+      });
+    }
+  }
 
   let multiMode = null; // 'scroll' | 'pinch' | 'swipe-x' | 'three'
   let multiSwipeTriggered = false;
@@ -85,6 +114,7 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
   }
 
   function releaseHeldMouse() {
+    flushPendingMove();
     cancelHoldTimers();
     cancelPendingSingleClick();
     activePointers.clear();
@@ -121,6 +151,7 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
 
   function activateDrag() {
     if (isDragActive || heldDragLock) return;
+    flushPendingMove();
     cancelHoldTimers();
     cancelPendingSingleClick();
     isDoubleTapCandidate = false;
@@ -218,6 +249,10 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
     if (activePointers.size === 2) {
       startPinchDist = getTwoFingerDistance();
       prevPinchDist = startPinchDist;
+      const rect = touchpad.getBoundingClientRect();
+      startedInBottomZone = rect.height > 0 && startCentroid.y >= rect.top + rect.height * 0.56;
+    } else if (activePointers.size === 1) {
+      startedInBottomZone = false;
     }
 
     touchpad.classList.add('is-active');
@@ -260,21 +295,31 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
       if (sendDx !== 0 || sendDy !== 0) {
         accumX -= sendDx;
         accumY -= sendDy;
-        sendWs({ type: 'mouse_move', dx: sendDx, dy: sendDy });
+        queueMouseMove(sendDx, sendDy);
       }
       return;
     }
 
     if (activePointers.size === 2 && maxPointerCount === 2) {
+      flushPendingMove();
       const currDist = getTwoFingerDistance();
       const totalDx = startCentroid ? c.x - startCentroid.x : 0;
       const totalDy = startCentroid ? c.y - startCentroid.y : 0;
       const totalPinchDelta = currDist - startPinchDist;
+      const axiomEnabled = Boolean(isAxiomMode?.());
+      const gestureMs = performance.now() - gestureStartTime;
 
       if (!multiMode) {
         if (Math.abs(totalPinchDelta) > 18 && Math.abs(totalPinchDelta) > Math.hypot(totalDx, totalDy) * 1.25) {
           multiMode = 'pinch';
-        } else if (Math.abs(totalDx) > 28 && Math.abs(totalDx) > Math.abs(totalDy) * 1.5) {
+        } else if (
+          axiomEnabled &&
+          totalDy < -24 &&
+          Math.abs(totalDy) > Math.abs(totalDx) * 1.35 &&
+          (startedInBottomZone || (totalDy < -64 && gestureMs < 260))
+        ) {
+          multiMode = 'axiom-back';
+        } else if (!axiomEnabled && Math.abs(totalDx) > 28 && Math.abs(totalDx) > Math.abs(totalDy) * 1.5) {
           multiMode = 'swipe-x';
         } else if (Math.abs(totalDy) > 10) {
           multiMode = 'scroll';
@@ -289,6 +334,11 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
           accumPinch -= zoomStep;
           sendWs({ type: 'mouse_zoom', delta: zoomStep });
           showPadBadge(zoomStep > 0 ? 'Масштаб +' : 'Масштаб −');
+        }
+      } else if (multiMode === 'axiom-back') {
+        if (!multiSwipeTriggered && totalDy <= -54) {
+          multiSwipeTriggered = true;
+          sendKey('alt_left', '← Назад');
         }
       } else if (multiMode === 'swipe-x') {
         if (!multiSwipeTriggered && Math.abs(totalDx) >= 56) {
@@ -330,6 +380,7 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, hapt
   });
 
   function onPointerFinish(e) {
+    flushPendingMove();
     if (!activePointers.has(e.pointerId)) return;
     activePointers.delete(e.pointerId);
 

@@ -54,43 +54,7 @@ function bindLiveInputField({
     isComposing = true;
   });
 
-  inputEl.addEventListener('compositionend', () => {
-    isComposing = false;
-  });
-
-  inputEl.addEventListener('beforeinput', (e) => {
-    if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
-      e.preventDefault();
-      haptic();
-      sendEnter();
-      resetLiveAnchor();
-      return;
-    }
-
-    if (e.inputType === 'deleteContentBackward' && lastShadow.length === 0) {
-      e.preventDefault();
-      sendDiff(1, '', false);
-      resetLiveAnchor();
-    }
-  });
-
-  inputEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      haptic();
-      sendEnter();
-      resetLiveAnchor();
-      return;
-    }
-
-    if (e.key === 'Backspace' && lastShadow.length === 0 && !e.isComposing) {
-      e.preventDefault();
-      sendDiff(1, '', false);
-      resetLiveAnchor();
-    }
-  });
-
-  inputEl.addEventListener('input', () => {
+  function syncFromInputValue(forceFlush = false) {
     if (suppressNextInput) return;
 
     const raw = inputEl.value;
@@ -119,26 +83,73 @@ function bindLiveInputField({
     }
 
     lastShadow = clean;
-    if (!isComposing && clean.length > 50 && clean.endsWith(' ')) {
+    if ((forceFlush || (!isComposing && clean.length > 50 && clean.endsWith(' ')))) {
       resetLiveAnchor();
     } else {
       updatePlaceholder();
     }
+  }
+
+  inputEl.addEventListener('compositionend', () => {
+    isComposing = false;
+    queueMicrotask(() => syncFromInputValue(false));
   });
+
+  inputEl.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
+      e.preventDefault();
+      haptic();
+      syncFromInputValue(false);
+      sendEnter();
+      resetLiveAnchor();
+      return;
+    }
+
+    if (e.inputType === 'deleteContentBackward' && lastShadow.length === 0 && !isComposing) {
+      e.preventDefault();
+      sendDiff(1, '', false);
+      resetLiveAnchor();
+    }
+  });
+
+  inputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.keyCode === 13) {
+      e.preventDefault();
+      haptic();
+      isComposing = false;
+      syncFromInputValue(false);
+      sendEnter();
+      resetLiveAnchor();
+      return;
+    }
+
+    if (e.key === 'Backspace' && lastShadow.length === 0 && !e.isComposing && !isComposing) {
+      e.preventDefault();
+      sendDiff(1, '', false);
+      resetLiveAnchor();
+    }
+  });
+
+  inputEl.addEventListener('input', () => syncFromInputValue(false));
 
   formEl?.addEventListener('submit', (e) => {
     e.preventDefault();
     haptic();
+    isComposing = false;
+    syncFromInputValue(false);
     sendEnter();
     resetLiveAnchor();
   });
 
   backspaceBtn?.addEventListener('click', () => {
     haptic();
+    isComposing = false;
     if (lastShadow.length > 0) {
       lastShadow = lastShadow.slice(0, -1);
       suppressNextInput = true;
       inputEl.value = ANCHOR + lastShadow;
+      const caret = inputEl.value.length;
+      try { inputEl.setSelectionRange(caret, caret); } catch {}
       updatePlaceholder();
       queueMicrotask(() => { suppressNextInput = false; });
     }

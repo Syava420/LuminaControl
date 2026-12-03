@@ -257,11 +257,11 @@ function startHeartbeat() {
 
     clearTimeout(pongTimeout);
     pongTimeout = setTimeout(() => {
-      if (Date.now() - lastInboundAt > 2400) {
+      if (Date.now() - lastInboundAt > 3600) {
         forceReconnect();
       }
-    }, 2500);
-  }, 3000);
+    }, 3600);
+  }, 3500);
 }
 
 function ensureAlive() {
@@ -273,19 +273,19 @@ function ensureAlive() {
   }
 
   if (ws.readyState === WebSocket.CONNECTING) {
-    if (Date.now() - wsConnectStartedAt < 3800) return;
+    if (Date.now() - wsConnectStartedAt < 4500) return;
     forceReconnect();
     return;
   }
 
-  if (Date.now() - lastInboundAt > 3500) {
+  if (Date.now() - lastInboundAt > 5000) {
     sendWs({ type: 'ping', ts: Date.now() });
     clearTimeout(pongTimeout);
     pongTimeout = setTimeout(() => {
-      if (Date.now() - lastInboundAt > 3500) {
+      if (Date.now() - lastInboundAt > 5000) {
         forceReconnect();
       }
-    }, 900);
+    }, 2400);
   }
 }
 
@@ -621,6 +621,7 @@ touchpadApi = initTouchpad({
   sendWs,
   sendReliable,
   getPrefs: () => prefs,
+  isAxiomMode: () => (sitesApi?.getActiveSite() || 'none') === 'axiom',
   ensureAlive,
   haptic,
   onDoubleTap: () => axiomApi?.handlePadDoubleTap?.() ?? false
