@@ -621,7 +621,6 @@ touchpadApi = initTouchpad({
   sendWs,
   sendReliable,
   getPrefs: () => prefs,
-  isAxiomMode: () => (sitesApi?.getActiveSite() || 'none') === 'axiom',
   ensureAlive,
   haptic,
   onDoubleTap: () => axiomApi?.handlePadDoubleTap?.() ?? false

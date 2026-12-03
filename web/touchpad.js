@@ -4,7 +4,7 @@ const SINGLE_TAP_WINDOW_MS = 230;
 const DOUBLE_TAP_HOLD_MS = 220;
 const LONG_PRESS_DRAG_MS = 340;
 
-export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensureAlive, haptic, onDoubleTap }) {
+export function initTouchpad({ sendWs, sendReliable, getPrefs, ensureAlive, haptic, onDoubleTap }) {
   const touchpad = document.getElementById('touchpad');
   const gestureBadge = document.getElementById('touchpadBadge');
   const dragLockBtn = document.getElementById('dragLockBtn');
@@ -27,7 +27,6 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensu
   let pendingMoveDx = 0;
   let pendingMoveDy = 0;
   let moveRafId = 0;
-  let startedInBottomZone = false;
 
   function flushPendingMove() {
     if (moveRafId) {
@@ -250,12 +249,6 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensu
       gestureStartTime = now;
       startPinchDist = getTwoFingerDistance();
       prevPinchDist = startPinchDist;
-      const rect = touchpad.getBoundingClientRect();
-      const isLandscape = window.innerWidth > window.innerHeight;
-      const zoneRatio = isLandscape ? 0.45 : 0.54;
-      startedInBottomZone = rect.height > 0 && startCentroid.y >= rect.top + rect.height * zoneRatio;
-    } else if (activePointers.size === 1) {
-      startedInBottomZone = false;
     }
 
     touchpad.classList.add('is-active');
@@ -309,20 +302,11 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensu
       const totalDx = startCentroid ? c.x - startCentroid.x : 0;
       const totalDy = startCentroid ? c.y - startCentroid.y : 0;
       const totalPinchDelta = currDist - startPinchDist;
-      const axiomEnabled = Boolean(isAxiomMode?.());
-      const gestureMs = performance.now() - gestureStartTime;
 
       if (!multiMode) {
-        const upDominant = totalDy < 0 && Math.abs(totalDy) > Math.abs(totalDx) * 1.15;
-        const canAxiomBack = axiomEnabled && upDominant && (startedInBottomZone || gestureMs < 320);
-
         if (Math.abs(totalPinchDelta) > 18 && Math.abs(totalPinchDelta) > Math.hypot(totalDx, totalDy) * 1.25) {
           multiMode = 'pinch';
-        } else if (canAxiomBack && totalDy <= -20) {
-          multiMode = 'axiom-back';
-        } else if (!axiomEnabled && Math.abs(totalDx) > 28 && Math.abs(totalDx) > Math.abs(totalDy) * 1.5) {
-          multiMode = 'swipe-x';
-        } else if (Math.abs(totalDy) > 10 && !(canAxiomBack && totalDy > -20)) {
+        } else if (Math.abs(totalDy) > 10) {
           multiMode = 'scroll';
         }
       }
@@ -335,17 +319,6 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensu
           accumPinch -= zoomStep;
           sendWs({ type: 'mouse_zoom', delta: zoomStep });
           showPadBadge(zoomStep > 0 ? 'Масштаб +' : 'Масштаб −');
-        }
-      } else if (multiMode === 'axiom-back') {
-        if (!multiSwipeTriggered && totalDy <= -42) {
-          multiSwipeTriggered = true;
-          sendKey('alt_left', '← Назад');
-        }
-      } else if (multiMode === 'swipe-x') {
-        if (!multiSwipeTriggered && Math.abs(totalDx) >= 56) {
-          multiSwipeTriggered = true;
-          if (totalDx < 0) sendKey('alt_left', '← Назад');
-          else sendKey('alt_right', 'Вперёд →');
         }
       } else if (multiMode === 'scroll') {
         const direction = prefs.invertScroll ? -1 : 1;
@@ -523,6 +496,16 @@ export function initTouchpad({ sendWs, sendReliable, getPrefs, isAxiomMode, ensu
     gesturesDialog.returnValue = '';
   });
   if (gesturesDialog) attachDialogLightDismissFallback(gesturesDialog);
+
+  ['padBackPill', 'padBarBackBtn'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sendKey('alt_left', '← Назад');
+    });
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') releaseHeldMouse();
